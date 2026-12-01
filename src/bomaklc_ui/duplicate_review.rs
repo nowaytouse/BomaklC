@@ -96,6 +96,83 @@ impl Workspace {
         } else {
             format!("{groups} groups: keep {kept}, remove {removed} from the new HTML. Skipped: {none} unselected, {multi} with multiple picks, {protected} with another protected copy.")
         };
+        self.confirm_duplicate_plan(
+            plan,
+            copy::tr(
+                lang,
+                "仅保留每组勾选的一条？",
+                "Keep only the picked copy in each group?",
+            ),
+            summary,
+            window,
+            cx,
+        );
+    }
+
+    pub(super) fn preview_one_copy(
+        &mut self,
+        row: usize,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        if !self.show_duplicates || self.busy || self.prompting {
+            return;
+        }
+        let Some(doc) = self.doc.as_ref() else { return };
+        let Some(plan) = self.duplicates.keep_this_copy(row, doc, &self.decisions) else {
+            return;
+        };
+        let (index, _) = self.duplicates.rows[row];
+        let item = &doc.items[index];
+        let group = self.duplicates.row_info[row].group;
+        let lang = self.prefs.language;
+        self.cursor = row;
+        window.focus(&self.list_focus, cx);
+        let folder = if item.path.is_empty() {
+            copy::tr(lang, "根目录", "Root").into()
+        } else {
+            item.path.join(" / ")
+        };
+        let title = if item.title.is_empty() {
+            &item.url
+        } else {
+            &item.title
+        };
+        let n = plan.removals;
+        let summary = if plan.skipped_protected > 0 {
+            copy::tr(
+                lang,
+                "本组另有已标记保留的副本，未覆盖已有决定。",
+                "Another copy in this group is marked to keep; existing decisions were preserved.",
+            )
+            .to_owned()
+        } else if lang.prefers_chinese() {
+            format!("第 {group} 组 · 保留「{title}」\n文件夹：{folder}\n{}\n\n从新 HTML 移除本组另外 {n} 条。其他组和已有勾选不变。", item.url)
+        } else {
+            format!("Group {group} · Keep “{title}”\nFolder: {folder}\n{}\n\nRemove this group’s other {n} copies from the new HTML. Other groups and checkboxes stay unchanged.", item.url)
+        };
+        self.confirm_duplicate_plan(
+            plan,
+            copy::tr(
+                lang,
+                "这组只保留这份？",
+                "Keep only this copy in this group?",
+            ),
+            summary,
+            window,
+            cx,
+        );
+    }
+
+    fn confirm_duplicate_plan(
+        &mut self,
+        plan: duplicates::KeepOnlyPlan,
+        title: &'static str,
+        summary: String,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let lang = self.prefs.language;
         if plan.changes.is_empty() {
             self.message = format!(
                 "{} {summary}",
@@ -107,11 +184,7 @@ impl Workspace {
         self.prompting = true;
         let answer = window.prompt(
             gpui::PromptLevel::Warning,
-            copy::tr(
-                lang,
-                "仅保留每组勾选的一条？",
-                "Keep only the picked copy in each group?",
-            ),
+            title,
             Some(&summary),
             &[
                 copy::tr(lang, "取消", "Cancel"),
@@ -127,14 +200,12 @@ impl Workspace {
                     this.undo.push(this.decisions.clone());
                     plan.apply(&mut this.decisions);
                     this.update_mark_counts();
-                    this.message = format!(
-                        "{} {summary}",
-                        copy::tr(
-                            lang,
-                            "已应用，可撤销。",
-                            "Marks applied; Undo is available."
-                        )
-                    );
+                    let (groups,kept,removed) = (plan.eligible_groups,plan.kept,plan.removals);
+                    this.message = if lang.prefers_chinese() {
+                        format!("已标记 {groups} 组：保留 {kept} 条、移除 {removed} 条。可撤销；导出副本后生效。")
+                    } else {
+                        format!("Marked {groups} groups: keep {kept}, remove {removed}. Undo is available; export a copy to apply.")
+                    };
                 }
                 cx.notify();
             });

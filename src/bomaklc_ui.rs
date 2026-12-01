@@ -40,6 +40,7 @@ struct Workspace {
     marked_removals: usize,
     duplicates: duplicates::ExactDuplicates,
     show_duplicates: bool,
+    selection_tools: bool,
     folder_chooser: Option<folder_chooser::FolderChooser>,
     last_exported: BTreeMap<usize, Decision>,
     selected: BTreeSet<usize>,
@@ -108,6 +109,7 @@ impl Workspace {
             marked_removals: 0,
             duplicates: duplicates::ExactDuplicates::default(),
             show_duplicates: false,
+            selection_tools: false,
             folder_chooser: None,
             last_exported: BTreeMap::new(),
             selected: BTreeSet::new(),
@@ -150,6 +152,9 @@ impl Workspace {
                 "list-all",
                 "list-none",
                 "dup-first",
+                "dup-tools",
+                "dup-prev",
+                "dup-next",
                 "dup-random",
                 "dup-short",
                 "dup-long",
@@ -300,6 +305,7 @@ impl Workspace {
     ) {
         self.duplicates = duplicates::ExactDuplicates::find(&doc);
         self.show_duplicates = false;
+        self.selection_tools = false;
         self.folder_chooser = None;
         let groups = self.duplicates.groups;
         self.message = if self.prefs.language.prefers_chinese() {
@@ -1040,6 +1046,9 @@ impl Workspace {
             return;
         }
         match key {
+            "enter" if self.show_duplicates && self.list_focus.is_focused(window) => {
+                self.preview_one_copy(self.cursor, window, cx);
+            }
             "space" if count > 0 => {
                 let Some(id) = self
                     .doc
@@ -1127,9 +1136,38 @@ impl Workspace {
             }
             "duplicates" => {
                 self.show_duplicates = !self.show_duplicates;
+                self.selection_tools = false;
                 self.cursor = 0;
                 self.select_visible(false);
                 self.scroll.scroll_to_item(0, gpui::ScrollStrategy::Nearest);
+                self.message = if self.show_duplicates {
+                    if self.visible_count() == 0 {copy::tr(self.prefs.language, "未找到完整网址相同的书签。", "No bookmarks have the same full URL.")}
+                    else {copy::tr(self.prefs.language, "比较文件夹，点「只留这份」预览本组；跨组处理请用「批量选择」。", "Compare folders and choose Keep this… for one group, or use Batch selection for many.")}
+                } else {copy::tr(self.prefs.language,"已返回全部书签，导出标记不变。","Back to all bookmarks; export marks are unchanged.")}.into();
+                window.focus(&self.list_focus, cx);
+                cx.notify();
+            }
+            "dup-tools" if self.show_duplicates => {
+                self.selection_tools = !self.selection_tools;
+                cx.notify();
+            }
+            "dup-prev" | "dup-next" if self.show_duplicates => {
+                if let Some(range) = self.duplicates.group_range(self.cursor) {
+                    let to = if id == "dup-next" {
+                        (range.end < self.visible_count()).then_some(range.end)
+                    } else {
+                        range
+                            .start
+                            .checked_sub(1)
+                            .and_then(|row| self.duplicates.group_range(row))
+                            .map(|r| r.start)
+                    };
+                    if let Some(to) = to {
+                        self.move_cursor(to, false);
+                        self.scroll.scroll_to_item(to, gpui::ScrollStrategy::Top);
+                    }
+                }
+                window.focus(&self.list_focus, cx);
                 cx.notify();
             }
             "dup-first" | "dup-random" | "dup-short" | "dup-long" | "dup-folder" | "dup-invert"
@@ -1302,6 +1340,7 @@ impl Render for Workspace {
                 .id(id)
                 .role(gpui::Role::Button)
                 .aria_label(label)
+                .when(id == "dup-tools", |v| v.aria_expanded(self.selection_tools))
                 .track_focus(&self.controls[id])
                 .focus_visible(|s| s.border_2().border_color(rgb(0x3985dd)))
                 .on_click(cx.listener(move |this, _, window, cx| this.action(id, window, cx)))
@@ -1319,7 +1358,7 @@ impl Render for Workspace {
                     let _ = weak.update(cx, |this, cx| this.action(id, window, cx));
                 })
                 .px_3()
-                .py_2()
+                .py_1()
                 .rounded_md()
                 .bg(rgb(panel))
                 .border_1()
@@ -1411,7 +1450,19 @@ impl Render for Workspace {
                 "{count} bookmarks · {selected}/{visible} picked · {kept} marked to keep · {removed} marked to remove"
             )
         };
+        let summary = if self.show_duplicates {
+            let groups = self.duplicates.groups;
+            let extra = self.duplicates.copies();
+            if self.prefs.language.prefers_chinese() {
+                format!("{groups} 组 · {extra} 条额外副本　｜　{summary}")
+            } else {
+                format!("{groups} groups · {extra} extra copies   |   {summary}")
+            }
+        } else {
+            summary
+        };
         let list_has_focus = self.list_focus.is_focused(window);
+        let narrow = window.viewport_size().width < px(1000.);
         let rows = uniform_list(
             "bookmark-list",
             self.visible_count(),
@@ -1441,16 +1492,12 @@ impl Render for Workspace {
                                 format!("Group {}", row.group)
                             }
                         });
-                        let url = if group.is_some() {
-                            let folder = if item.path.is_empty() {
-                                copy::tr(this.prefs.language, "根目录", "Root").to_owned()
-                            } else {
-                                item.path.join(" / ")
-                            };
-                            format!("{folder}   ·   {}", item.url)
+                        let folder = if item.path.is_empty() {
+                            copy::tr(this.prefs.language, "根目录", "Root").to_owned()
                         } else {
-                            item.url.clone()
+                            item.path.join(" / ")
                         };
+                        let url = &item.url;
                         let health = health_label(item, chrono::Utc::now());
                         let signal = match health {
                             "Live" | "Recovered" => 0x238554,
@@ -1485,187 +1532,239 @@ impl Render for Workspace {
                                 ""
                             };
                         let weak = cx.entity().downgrade();
+                        let row = div()
+                            .id(("row", id))
+                            .role(gpui::Role::CheckBox)
+                            .aria_description(if let Some(g) = group {
+                                format!(
+                                    "{} · {} / {} · {folder} · {url}",
+                                    group_label.as_deref().unwrap_or_default(),
+                                    g.ordinal,
+                                    g.size
+                                )
+                            } else {
+                                format!("{}   {}", item.path.join(" / "), item.url)
+                            })
+                            .aria_toggled(if selected {
+                                gpui::Toggled::True
+                            } else {
+                                gpui::Toggled::False
+                            })
+                            .aria_position_in_set(index + 1)
+                            .aria_size_of_set(visible)
+                            .when(list_has_focus && index == this.cursor, |v| {
+                                v.aria_active_descendant()
+                            })
+                            .on_a11y_action(gpui::AccessibleAction::Click, move |_, window, cx| {
+                                let _ = weak.update(cx, |this, cx| {
+                                    this.toggle_row(index, id, false, window, cx)
+                                });
+                            })
+                            .aria_label(format!(
+                                "{title}, {verdict}, {state}, {observed}{attribution}, {}",
+                                copy::text(
+                                    this.prefs.language,
+                                    if selected { "selected" } else { "not selected" }
+                                )
+                            ))
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .text_sm()
+                            .px_2()
+                            .flex()
+                            .items_center()
+                            .gap_3()
+                            .border_b_1()
+                            .when(group.is_some_and(|g| g.ordinal == 1), |row| {
+                                row.border_t_2()
+                            })
+                            .border_color(rgb(if index == this.cursor {
+                                0x3985dd
+                            } else {
+                                border
+                            }))
+                            .bg(rgb(if selected {
+                                if dark {
+                                    0x334760
+                                } else {
+                                    0xe0edff
+                                }
+                            } else if group.is_some_and(|g| g.group % 2 == 0) {
+                                if dark {
+                                    0x242e3b
+                                } else {
+                                    0xf0f5fa
+                                }
+                            } else {
+                                panel
+                            }))
+                            .cursor_pointer()
+                            .on_mouse_down(
+                                gpui::MouseButton::Left,
+                                cx.listener(move |this, event: &gpui::MouseDownEvent, _, _| {
+                                    if !event.modifiers.shift {
+                                        this.begin_drag(None, index, !this.selected.contains(&id));
+                                    }
+                                }),
+                            )
+                            .on_mouse_move(cx.listener(
+                                move |this, event: &gpui::MouseMoveEvent, window, cx| {
+                                    if event.dragging() {
+                                        this.sweep_bookmarks(index, window, cx);
+                                    }
+                                },
+                            ))
+                            .on_mouse_up(
+                                gpui::MouseButton::Left,
+                                cx.listener(move |this, _, window, cx| {
+                                    this.sweep_bookmarks(index, window, cx)
+                                }),
+                            )
+                            .on_click(cx.listener(
+                                move |this, click: &gpui::ClickEvent, window, cx| {
+                                    if this.suppress_drag_click {
+                                        return;
+                                    }
+                                    this.toggle_row(index, id, click.modifiers().shift, window, cx);
+                                },
+                            ))
+                            .when_some(group, |v, g| {
+                                v.child(
+                                    div()
+                                        .w(px(52.))
+                                        .flex_shrink_0()
+                                        .text_xs()
+                                        .text_color(rgb(muted))
+                                        .child(if g.ordinal == 1 {
+                                            group_label.unwrap_or_default()
+                                        } else {
+                                            format!("· {}/{}", g.ordinal, g.size)
+                                        }),
+                                )
+                            })
+                            .child(if selected { "☑" } else { "☐" })
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .flex()
+                                    .flex_col()
+                                    .child(div().truncate().child(title))
+                                    .child(
+                                        div().text_xs().text_color(rgb(muted)).truncate().child(
+                                            if narrow { folder.clone() } else { url.clone() },
+                                        ),
+                                    ),
+                            )
+                            .when(!narrow, |v| {
+                                v.child(
+                                    div()
+                                        .w(px(146.))
+                                        .flex_shrink_0()
+                                        .truncate()
+                                        .text_color(rgb(muted))
+                                        .child(folder),
+                                )
+                            })
+                            .child(
+                                div()
+                                    .w(px(96.))
+                                    .flex_shrink_0()
+                                    .flex()
+                                    .flex_col()
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap_1()
+                                            .child(
+                                                div().size(px(7.)).rounded_full().bg(rgb(signal)),
+                                            )
+                                            .child(verdict),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(rgb(muted))
+                                            .truncate()
+                                            .child(format!("{observed}{attribution}")),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .w(px(66.))
+                                    .flex_shrink_0()
+                                    .text_color(rgb(match this.decisions.get(&id) {
+                                        Some(Decision::Keep) => {
+                                            if dark {
+                                                0x9cdeb6
+                                            } else {
+                                                0x195f3e
+                                            }
+                                        }
+                                        Some(Decision::Remove) => {
+                                            if dark {
+                                                0xffb6aa
+                                            } else {
+                                                0x9c312c
+                                            }
+                                        }
+                                        None => muted,
+                                    }))
+                                    .child(state),
+                            );
+                        let weak = cx.entity().downgrade();
                         Some(
                             div()
-                                .id(("row", id))
-                                .role(gpui::Role::CheckBox)
-                                .aria_description(if let Some(g) = group {
-                                    format!(
-                                        "{} · {} / {} · {url}",
-                                        group_label.as_deref().unwrap_or_default(),
-                                        g.ordinal,
-                                        g.size
-                                    )
-                                } else {
-                                    format!("{}   {}", item.path.join(" / "), item.url)
-                                })
-                                .aria_toggled(if selected {
-                                    gpui::Toggled::True
-                                } else {
-                                    gpui::Toggled::False
-                                })
-                                .aria_position_in_set(index + 1)
-                                .aria_size_of_set(visible)
-                                .when(list_has_focus && index == this.cursor, |v| {
-                                    v.aria_active_descendant()
-                                })
-                                .on_a11y_action(
-                                    gpui::AccessibleAction::Click,
-                                    move |_, window, cx| {
-                                        let _ = weak.update(cx, |this, cx| {
-                                            this.toggle_row(index, id, false, window, cx)
-                                        });
-                                    },
-                                )
-                                .aria_label(format!(
-                                    "{title}, {verdict}, {state}, {observed}{attribution}, {}",
-                                    copy::text(
-                                        this.prefs.language,
-                                        if selected { "selected" } else { "not selected" }
-                                    )
-                                ))
-                                .w_full()
-                                .h(px(60.))
-                                .px_4()
                                 .flex()
+                                .w_full()
+                                .h(px(46.))
                                 .items_center()
-                                .gap_3()
-                                .border_b_1()
-                                .when(group.is_some_and(|g| g.ordinal == 1), |row| {
-                                    row.border_t_2()
-                                })
-                                .border_color(rgb(if index == this.cursor {
-                                    0x3985dd
-                                } else {
-                                    border
-                                }))
-                                .bg(rgb(if selected {
-                                    if dark {
-                                        0x334760
-                                    } else {
-                                        0xe0edff
-                                    }
-                                } else if group.is_some_and(|g| g.group % 2 == 0) {
-                                    if dark {
-                                        0x242e3b
-                                    } else {
-                                        0xf0f5fa
-                                    }
-                                } else {
-                                    panel
-                                }))
-                                .cursor_pointer()
-                                .on_mouse_down(
-                                    gpui::MouseButton::Left,
-                                    cx.listener(move |this, event: &gpui::MouseDownEvent, _, _| {
-                                        if !event.modifiers.shift {
-                                            this.begin_drag(
-                                                None,
-                                                index,
-                                                !this.selected.contains(&id),
-                                            );
-                                        }
-                                    }),
-                                )
-                                .on_mouse_move(cx.listener(
-                                    move |this, event: &gpui::MouseMoveEvent, window, cx| {
-                                        if event.dragging() {
-                                            this.sweep_bookmarks(index, window, cx);
-                                        }
-                                    },
-                                ))
-                                .on_mouse_up(
-                                    gpui::MouseButton::Left,
-                                    cx.listener(move |this, _, window, cx| {
-                                        this.sweep_bookmarks(index, window, cx)
-                                    }),
-                                )
-                                .on_click(cx.listener(
-                                    move |this, click: &gpui::ClickEvent, window, cx| {
-                                        if this.suppress_drag_click {
-                                            return;
-                                        }
-                                        this.toggle_row(
-                                            index,
-                                            id,
-                                            click.modifiers().shift,
-                                            window,
-                                            cx,
-                                        );
-                                    },
-                                ))
+                                .child(row)
                                 .when_some(group, |v, g| {
+                                    let lang = this.prefs.language;
+                                    let name = if lang.prefers_chinese() {
+                                        format!("第 {} 组只留这份：{}", g.group, item.title)
+                                    } else {
+                                        format!(
+                                            "Keep only this copy in group {}: {}",
+                                            g.group, item.title
+                                        )
+                                    };
                                     v.child(
                                         div()
-                                            .w(px(65.))
+                                            .id(("keep-this-copy", id))
+                                            .role(gpui::Role::Button)
+                                            .aria_label(name)
+                                            .w(px(94.))
+                                            .h_full()
                                             .flex_shrink_0()
                                             .flex()
-                                            .flex_col()
-                                            .child(
-                                                div()
-                                                    .text_sm()
-                                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                    .child(group_label.unwrap_or_default()),
+                                            .items_center()
+                                            .justify_center()
+                                            .text_sm()
+                                            .border_b_1()
+                                            .border_color(rgb(border))
+                                            .cursor_pointer()
+                                            .text_color(rgb(if dark { 0x9fcaff } else { 0x20558b }))
+                                            .hover(|v| {
+                                                v.bg(rgb(if dark { 0x29394d } else { 0xe7eff8 }))
+                                            })
+                                            .on_click(cx.listener(move |this, _, w, cx| {
+                                                this.preview_one_copy(index, w, cx)
+                                            }))
+                                            .on_a11y_action(
+                                                gpui::AccessibleAction::Click,
+                                                move |_, w, cx| {
+                                                    let _ = weak.update(cx, |this, cx| {
+                                                        this.preview_one_copy(index, w, cx)
+                                                    });
+                                                },
                                             )
-                                            .child(
-                                                div()
-                                                    .text_xs()
-                                                    .text_color(rgb(muted))
-                                                    .child(format!("{} / {}", g.ordinal, g.size)),
-                                            ),
+                                            .child(copy::tr(lang, "只留这份…", "Keep this…")),
                                     )
-                                })
-                                .child(if selected { "☑" } else { "☐" })
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .flex()
-                                        .flex_col()
-                                        .child(div().truncate().child(title))
-                                        .child(
-                                            div()
-                                                .text_sm()
-                                                .text_color(rgb(muted))
-                                                .truncate()
-                                                .child(url),
-                                        ),
-                                )
-                                .child(
-                                    div()
-                                        .text_sm()
-                                        .text_color(rgb(muted))
-                                        .flex()
-                                        .gap_2()
-                                        .items_center()
-                                        .w(px(236.))
-                                        .flex_shrink_0()
-                                        .child(
-                                            div()
-                                                .size(px(9.))
-                                                .flex_shrink_0()
-                                                .rounded_full()
-                                                .bg(rgb(signal)),
-                                        )
-                                        .child(
-                                            div()
-                                                .flex_1()
-                                                .min_w_0()
-                                                .flex()
-                                                .flex_col()
-                                                .child(
-                                                    div()
-                                                        .text_color(rgb(ink))
-                                                        .truncate()
-                                                        .child(format!("{verdict} · {state}")),
-                                                )
-                                                .child(
-                                                    div()
-                                                        .truncate()
-                                                        .child(format!("{observed}{attribution}")),
-                                                ),
-                                        ),
-                                ),
+                                }),
                         )
                     })
                     .collect::<Vec<_>>()
@@ -1696,22 +1795,25 @@ impl Render for Workspace {
         ).child(div().flex_1().min_w_0().h_full().p_5().flex().flex_col().gap_3()
             .child(div().text_2xl().font_weight(gpui::FontWeight::BOLD).child(copy::text(self.prefs.language, if self.show_duplicates { "Exact duplicate review" } else { "Bookmark health" })))
             .child(div().id("review-counts").role(gpui::Role::Status).aria_label(summary.clone()).text_sm().text_color(rgb(muted)).child(summary))
-.when(self.doc.is_some(), |view| view.child(div().flex().flex_wrap().gap_2().child(button("duplicates", if self.show_duplicates { "All bookmarks" } else { "Exact duplicates" })).when(!self.show_duplicates, |bar| bar.child(button("check", "Check health")).when(self.scan.is_some(), |b| b.child(button("refresh", "Refresh check"))).child(button("select-dead", "Select confirmed dead"))).when(!self.undo.is_empty(), |bar| bar.child(button("undo", "Undo"))).child(button("export", "Export copy…"))))
-            .when(self.show_duplicates, |view| {
-                let groups = self.duplicates.groups;
-                let copies = self.duplicates.copies();
-                let label = if self.prefs.language.prefers_chinese() { format!("{groups} 组相同网址 · {copies} 条额外副本") } else { format!("{groups} exact URL groups · {copies} extra copies") };
-                view.child(div().id("duplicate-summary").role(gpui::Role::Status).aria_label(label.clone()).child(label))
-                    .when(groups > 0, |v| v.child(div().flex().flex_wrap().gap_2().items_center().child(copy::tr(self.prefs.language,"每组勾选一条","Pick one per group"))
-                        .child(button("dup-first","First occurrence")).child(button("dup-random","Random copy"))
-                        .child(button("dup-short","Shortest folder path")).child(button("dup-long","Longest folder path")).child(button("dup-folder","From folder…"))))
-            })
-            .child(div().flex().gap_2().items_center().when_some(busy_indicator, |row, indicator| row.child(indicator)).child(div().text_sm().text_color(rgb(muted)).child(copy::text(self.prefs.language, if self.message.is_empty() { "Import bookmarks or try the sample to begin." } else { &self.message }).to_owned())))
-            .when(visible > 0, |view| view.child(div().flex().items_center().flex_wrap().gap_2()
-                .child(button("list-all", if self.show_duplicates { "Select duplicate list" } else { "Select all bookmarks" }))
-                .child(button("list-none", "Deselect all"))
-                .when_else(self.show_duplicates, |bar| bar.child(button("dup-invert","Invert selection")).child(button("dup-keep-only","Keep only the picked copy…")),
-                    |bar| bar.child(div().text_sm().text_color(rgb(muted)).child(copy::text(self.prefs.language, "Click to pick · drag across rows to select or clear · Shift + arrows for a range"))))))
+            .when(self.doc.is_some(), |view| view.child(div().flex().flex_wrap().items_center().gap_2()
+                .child(button("duplicates", if self.show_duplicates { "All bookmarks" } else { "Exact duplicates" }))
+                .when_else(self.show_duplicates, |bar| bar
+                    .when(visible > 0, |bar| bar.child(button("dup-tools", if self.selection_tools { "Hide batch tools" } else { "Batch selection…" }))
+                        .when(selected > 0, |b| b.child(button("dup-keep-only","Keep only the picked copy…"))))
+                    .when_some(self.duplicates.row_info.get(self.cursor), |bar, g| bar
+                        .when(g.group > 1, |b| b.child(button("dup-prev","Previous group")))
+                        .when(g.group < self.duplicates.groups, |b| b.child(button("dup-next","Next group")))),
+                    |bar| bar.child(button("check", "Check health")).when(self.scan.is_some(), |b| b.child(button("refresh", "Refresh check"))).child(button("select-dead", "Select confirmed dead")))
+                .child(div().flex_1()).when(!self.undo.is_empty(), |bar| bar.child(button("undo", "Undo"))).child(button("export", "Export copy…"))))
+            .when(self.show_duplicates && self.selection_tools && visible > 0, |v| v.child(div().bg(rgb(panel)).rounded_md().p_2().flex().flex_wrap().items_center().gap_1()
+                .child(copy::tr(self.prefs.language,"每组勾选一条","Pick one per group"))
+                .child(button("dup-first","First occurrence")).child(button("dup-random","Random copy"))
+                .child(button("dup-short","Shortest folder path")).child(button("dup-long","Longest folder path")).child(button("dup-folder","From folder…"))
+                .child(button("list-all","Select duplicate list")).child(button("list-none","Deselect all")).child(button("dup-invert","Invert selection"))))
+            .child(div().id("review-feedback").role(gpui::Role::Status).max_h(px(52.)).overflow_y_scroll().flex().gap_2().items_center().when_some(busy_indicator, |row, indicator| row.child(indicator)).child(div().text_sm().text_color(rgb(muted)).child(copy::text(self.prefs.language, if self.message.is_empty() { "Import bookmarks or try the sample to begin." } else { &self.message }).to_owned())))
+            .when(!self.show_duplicates && visible > 0, |view| view.child(div().flex().items_center().flex_wrap().gap_2()
+                .child(button("list-all","Select all bookmarks")).child(button("list-none","Deselect all"))
+                .child(div().text_sm().text_color(rgb(muted)).child(copy::text(self.prefs.language, "Click to pick · drag across rows to select or clear · Shift + arrows for a range")))))
             .when(self.settings, |view| view.child(div().p_3().bg(rgb(panel)).flex().flex_wrap().gap_2()
                 .child(button("route", "Route: toggle direct/proxy"))
                 .child(button("host", "Proxy host: toggle"))
@@ -1732,11 +1834,24 @@ impl Render for Workspace {
             .when(self.doc.is_some(), |view| view.child(div().id("review-selection-list").role(gpui::Role::List)
                 .aria_label(copy::text(self.prefs.language, "Bookmark selection"))
                 .track_focus(&self.list_focus).focus_visible(|s| s.border_2().border_color(rgb(0x3985dd)))
-                .flex().flex_col().flex_1().min_h_0().child(rows)))
-            .when(visible > 0, |v| v.child(div().h(px(42.)).flex_shrink_0().flex().items_center().gap_2()
-                .when_else(selected > 0, |bar| bar.child(button("keep", "Keep selected")).child(button("remove", "Remove selected"))
-                    .when_some(self.doc.as_ref().and_then(|doc| doc.items.get(self.document_index(self.cursor)?)), |bar, item| bar.child(div().id("detail-strip").flex_1().min_w_0().overflow_x_scroll().whitespace_nowrap().text_sm().text_color(rgb(muted)).child(format!("{}  ·  {}  ·  {}", item.path.join(" / "), item.title, item.url)))),
-                    |bar| bar.child(div().text_sm().text_color(rgb(muted)).child(copy::tr(self.prefs.language, "选中书签后，可在这里标记保留或移除。", "Select bookmarks to mark them for keeping or removal here."))))))
+                .flex().flex_col().flex_1().min_h_0().bg(rgb(panel))
+                .when(visible > 0, |v| v.child(div().flex().items_center().flex_shrink_0().h(px(30.)).bg(rgb(if dark {0x293342} else {0xe4edf6})).text_xs().text_color(rgb(ink))
+                    .child(div().flex_1().min_w_0().px_2().flex().gap_3().items_center()
+                        .when(self.show_duplicates, |v| v.child(div().w(px(52.)).child(copy::tr(self.prefs.language,"组","Group"))))
+                        .child("✓").child(div().flex_1().min_w_0().child(copy::tr(self.prefs.language,if narrow {"书签 / 文件夹"} else {"书签 / 网址"},if narrow {"Bookmark / Folder"} else {"Bookmark / URL"})))
+                        .when(!narrow,|v|v.child(div().w(px(146.)).child(copy::tr(self.prefs.language,"文件夹","Folder"))))
+                        .child(div().w(px(96.)).child(copy::tr(self.prefs.language,"健康状态","Health")))
+                        .child(div().w(px(66.)).child(copy::tr(self.prefs.language,"导出决定","Decision"))))
+                    .when(self.show_duplicates,|v|v.child(div().w(px(94.)).flex().justify_center().child(copy::tr(self.prefs.language,"本组操作","This group"))))))
+                .child(rows)))
+            .when(visible > 0, |v| v.child(div().min_h(px(42.)).flex_shrink_0().flex().items_center().gap_2()
+                .when(selected > 0, |bar| bar.child(div().text_sm().text_color(rgb(muted)).child(if self.prefs.language.prefers_chinese() {format!("已勾选 {selected} 条")} else {format!("{selected} picked")}))
+                    .child(button("keep", "Keep selected")).child(button("remove", "Remove selected")))
+                .when_some(self.doc.as_ref().and_then(|doc| doc.items.get(self.document_index(self.cursor)?)), |bar, item| {
+                    let folder = if item.path.is_empty() {copy::tr(self.prefs.language,"根目录","Root").into()} else {item.path.join(" / ")};
+                    let detail = format!("{}  {}  ·  {}  ·  {}",copy::tr(self.prefs.language,"正在查看：","Viewing:"),folder,item.title,item.url);
+                    bar.child(div().id("detail-strip").role(gpui::Role::Status).aria_label(detail.clone()).flex_1().min_w_0().overflow_x_scroll().whitespace_nowrap().text_sm().text_color(rgb(muted)).child(detail))
+                })))
             .when(!self.source_details.is_empty(), |view| view.child(div().id("sources").max_h(px(120.)).overflow_y_scroll().text_sm().text_color(rgb(muted)).children(self.source_details.iter().enumerate().map(|(idx, source)| {
                 let zh = self.prefs.language.prefers_chinese();
                 let line = format!("{} · {} · {} · {} · {} · {}", source.browser, source.profile, copy::collection_label(zh, &source.collection), copy::source_label(zh, source.state), source.count.map(|n| n.to_string()).unwrap_or_else(|| "—".into()), source.detail);

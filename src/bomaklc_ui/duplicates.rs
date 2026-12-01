@@ -50,6 +50,23 @@ pub(super) struct ExactDuplicates {
 }
 
 impl ExactDuplicates {
+    pub fn group_range(&self, row: usize) -> Option<std::ops::Range<usize>> {
+        let info = self.row_info.get(row)?;
+        let start = row + 1 - info.ordinal;
+        Some(start..start + info.size)
+    }
+
+    pub fn keep_this_copy(
+        &self,
+        row: usize,
+        doc: &ReviewDocument,
+        decisions: &BTreeMap<usize, Decision>,
+    ) -> Option<KeepOnlyPlan> {
+        let group = &self.rows[self.group_range(row)?];
+        let mut plan = KeepOnlyPlan::default();
+        plan.mark_group(group, doc.items[self.rows[row].0].id, doc, decisions);
+        Some(plan)
+    }
     pub fn find(doc: &ReviewDocument) -> Self {
         let mut by_url = std::collections::HashMap::<&str, Vec<usize>>::new();
         for (index, item) in doc.items.iter().enumerate() {
@@ -150,35 +167,103 @@ impl ExactDuplicates {
                 continue;
             }
             let keep = selected_ids[0];
-            if group
-                .iter()
-                .map(|row| doc.items[row.0].id)
-                .any(|id| id != keep && decisions.get(&id) == Some(&Decision::Keep))
-            {
-                plan.skipped_protected += 1;
-                continue;
-            }
-            plan.eligible_groups += 1;
-            plan.kept += 1;
-            plan.removals += group.len() - 1;
-            for id in group.iter().map(|row| doc.items[row.0].id) {
-                let decision = if id == keep {
-                    Decision::Keep
-                } else {
-                    Decision::Remove
-                };
-                if decisions.get(&id) != Some(&decision) {
-                    plan.changes.insert(id, decision);
-                }
-            }
+            plan.mark_group(group, keep, doc, decisions);
         }
         plan
+    }
+}
+
+impl KeepOnlyPlan {
+    fn mark_group(
+        &mut self,
+        group: &[(usize, bool)],
+        keep: usize,
+        doc: &ReviewDocument,
+        decisions: &BTreeMap<usize, Decision>,
+    ) {
+        if group
+            .iter()
+            .map(|row| doc.items[row.0].id)
+            .any(|id| id != keep && decisions.get(&id) == Some(&Decision::Keep))
+        {
+            self.skipped_protected += 1;
+            return;
+        }
+        self.eligible_groups += 1;
+        self.kept += 1;
+        self.removals += group.len() - 1;
+        for id in group.iter().map(|row| doc.items[row.0].id) {
+            let decision = if id == keep {
+                Decision::Keep
+            } else {
+                Decision::Remove
+            };
+            if decisions.get(&id) != Some(&decision) {
+                self.changes.insert(id, decision);
+            }
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn one_group_preview_uses_the_displayed_row_not_document_order() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let input = dir.path().join("in.html");
+        std::fs::write(
+            &input,
+            include_str!("../../tests/fixtures/native-grouped-review.html"),
+        )?;
+        let doc = ReviewDocument::load(&input, None, None)?;
+        let groups = ExactDuplicates::find(&doc);
+        assert_eq!(groups.group_range(1), Some(0..2));
+        assert_eq!(groups.group_range(2), Some(2..4));
+        assert!(groups.group_range(4).is_none());
+        let row = 3; // The Work copy is much later in document order.
+        assert_eq!(doc.items[groups.rows[row].0].path, ["工作"]);
+        let old = BTreeMap::from([(0, Decision::Keep)]);
+        let plan = groups.keep_this_copy(row, &doc, &old).unwrap();
+        assert_eq!(
+            (plan.eligible_groups, plan.removals, plan.skipped_none),
+            (1, 1, 0)
+        );
+        let mut marked = old.clone();
+        assert_eq!(plan.apply(&mut marked), 2);
+        assert_eq!(marked[&0], Decision::Keep);
+        assert!(!marked.contains_key(&1));
+        let blocked = groups.keep_this_copy(2, &doc, &marked).unwrap();
+        assert_eq!(blocked.skipped_protected, 1);
+        assert!(blocked.changes.is_empty());
+        let out = dir.path().join("out.html");
+        let audit = doc.export_copy(&marked, &out, true)?;
+        assert_eq!(
+            (
+                audit.source_count,
+                audit.retained_count,
+                audit.removed_count
+            ),
+            (20, 19, 1)
+        );
+        let reopened = ReviewDocument::load(&out, None, None)?;
+        assert_eq!(
+            reopened
+                .items
+                .iter()
+                .filter(|i| i.url == "https://learn.example.test/start")
+                .count(),
+            2
+        );
+        let copies: Vec<_> = reopened
+            .items
+            .iter()
+            .filter(|i| i.url == "https://docs.example.test/rust")
+            .collect();
+        assert_eq!(copies.len(), 1);
+        assert_eq!(copies[0].path, ["工作"]);
+        Ok(())
+    }
     #[test]
     fn rules_and_plan_preserve_unrelated_bookmarks_and_decisions() -> anyhow::Result<()> {
         let tmp = tempfile::tempdir()?;
