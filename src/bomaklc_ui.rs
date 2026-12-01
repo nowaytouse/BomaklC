@@ -14,6 +14,8 @@ use crate::native_sources::{self, BrowserImport};
 mod browser_marks;
 mod copy;
 mod duplicates;
+mod list_selection;
+mod source_selection;
 
 struct Assets;
 impl gpui::AssetSource for Assets {
@@ -37,6 +39,9 @@ struct Workspace {
     show_duplicates: bool,
     last_exported: BTreeMap<usize, Decision>,
     selected: BTreeSet<usize>,
+    selection_range: list_selection::RangeSelection,
+    drag: Option<list_selection::DragSelection>,
+    suppress_drag_click: bool,
     undo: Vec<BTreeMap<usize, Decision>>,
     prefs: NativePreferences,
     message: String,
@@ -46,6 +51,7 @@ struct Workspace {
     source_details: Vec<native_sources::SourceRow>,
     logo: Arc<Image>,
     focus: gpui::FocusHandle,
+    list_focus: gpui::FocusHandle,
     cursor: usize,
     settings: bool,
     preferences_writable: bool,
@@ -54,6 +60,7 @@ struct Workspace {
     import_cancellation: Option<crate::sync::cancellation::Cancellation>,
     browser_picker: Option<Vec<(crate::data_types::models::BrowserInstallation, bool, bool)>>,
     browser_picker_focus: Vec<gpui::FocusHandle>,
+    picker_scroll: gpui::ScrollHandle,
     browser_picker_issues: Vec<serde_json::Value>,
 }
 
@@ -98,6 +105,9 @@ impl Workspace {
             show_duplicates: false,
             last_exported: BTreeMap::new(),
             selected: BTreeSet::new(),
+            selection_range: Default::default(),
+            drag: None,
+            suppress_drag_click: false,
             undo: Vec::new(),
             prefs,
             message,
@@ -110,6 +120,7 @@ impl Workspace {
                 include_bytes!("../assets/branding/bomaklc-symbol.png").to_vec(),
             )),
             focus: cx.focus_handle().tab_stop(true),
+            list_focus: cx.focus_handle().tab_stop(true),
             cursor: 0,
             settings: false,
             preferences_writable,
@@ -118,6 +129,10 @@ impl Workspace {
                 "import",
                 "picker-import",
                 "picker-cancel",
+                "picker-all",
+                "picker-none",
+                "picker-bookmarks",
+                "picker-reading",
                 "cancel",
                 "open",
                 "sample",
@@ -126,6 +141,8 @@ impl Workspace {
                 "theme",
                 "language",
                 "duplicates",
+                "list-all",
+                "list-none",
                 "mark-copies",
                 "check",
                 "refresh",
@@ -150,6 +167,7 @@ impl Workspace {
             import_cancellation: None,
             browser_picker: None,
             browser_picker_focus: Vec::new(),
+            picker_scroll: gpui::ScrollHandle::new(),
             browser_picker_issues: Vec::new(),
         };
         if let Some(doc) = doc {
@@ -287,6 +305,9 @@ impl Workspace {
         self.decisions = duplicates;
         self.last_exported.clear();
         self.selected.clear();
+        self.selection_range.reset();
+        self.drag = None;
+        self.suppress_drag_click = false;
         self.undo.clear();
         if !self.decisions.is_empty() {
             self.undo.push(BTreeMap::new());
@@ -345,7 +366,8 @@ impl Workspace {
         .detach();
     }
 
-    fn import_browsers(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) {
+    fn import_browsers(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        window.focus(&self.focus, cx);
         self.busy = true;
         self.message = "Looking for browser installations…".into();
         cx.spawn(async move |this, cx| {
@@ -389,6 +411,27 @@ impl Workspace {
                 }
                 _ => return,
             }
+            cx.notify();
+        }
+    }
+
+    fn sweep_picker(&mut self, row: usize, cx: &mut Context<'_, Self>) {
+        let Some(drag) = self.drag.as_mut() else {
+            return;
+        };
+        let Some(column) = drag.column else {
+            return;
+        };
+        let Some((range, select)) = drag.sweep(row) else {
+            return;
+        };
+        if let Some(picker) = &mut self.browser_picker {
+            for index in range {
+                if let Some(item) = picker.get_mut(index) {
+                    source_selection::paint(item, Some(column), select);
+                }
+            }
+            self.suppress_drag_click = true;
             cx.notify();
         }
     }
@@ -662,22 +705,87 @@ impl Workspace {
         cx.notify();
     }
 
+    fn begin_drag(&mut self, column: Option<usize>, row: usize, select: bool) {
+        self.suppress_drag_click = false;
+        if !self.busy && !self.prompting {
+            self.drag = Some(list_selection::DragSelection::new(column, row, select));
+        }
+    }
+
+    fn sweep_bookmarks(&mut self, row: usize, window: &mut Window, cx: &mut Context<'_, Self>) {
+        let Some(drag) = &mut self.drag else { return };
+        if drag.column.is_some() {
+            return;
+        }
+        let Some((crossed, select)) = drag.sweep(row) else {
+            return;
+        };
+        let Some(doc) = &self.doc else { return };
+        for index in crossed {
+            if let Some(item) = self.document_index(index).and_then(|i| doc.items.get(i)) {
+                if select {
+                    self.selected.insert(item.id);
+                } else {
+                    self.selected.remove(&item.id);
+                }
+            }
+        }
+        self.suppress_drag_click = true;
+        self.cursor = row;
+        self.selection_range.anchor(row);
+        window.focus(&self.list_focus, cx);
+        cx.notify();
+    }
+
     fn toggle_row(
         &mut self,
         index: usize,
         id: usize,
+        extend: bool,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
         if self.prompting || self.busy {
             return;
         }
-        self.cursor = index;
-        window.focus(&self.focus, cx);
-        if !self.selected.remove(&id) {
+        self.move_cursor(index, extend);
+        window.focus(&self.list_focus, cx);
+        if !extend && !self.selected.remove(&id) {
             self.selected.insert(id);
         }
         cx.notify();
+    }
+
+    fn move_cursor(&mut self, to: usize, extend: bool) {
+        if extend {
+            if let Some(doc) = &self.doc {
+                let duplicates = self.show_duplicates.then_some(&self.duplicates.rows);
+                self.selection_range
+                    .extend(self.cursor, to, &mut self.selected, |row| {
+                        let index = match duplicates {
+                            Some(rows) => rows.get(row)?.0,
+                            None => row,
+                        };
+                        doc.items.get(index).map(|item| item.id)
+                    });
+            }
+        } else {
+            self.selection_range.anchor(to);
+        }
+        self.cursor = to;
+    }
+
+    fn select_visible(&mut self, all: bool) {
+        self.selection_range.reset();
+        if all {
+            if let Some(doc) = &self.doc {
+                self.selected = (0..self.visible_count())
+                    .filter_map(|row| doc.items.get(self.document_index(row)?).map(|item| item.id))
+                    .collect();
+            }
+        } else {
+            self.selected.clear();
+        }
     }
 
     fn decide(&mut self, decision: Decision, cx: &mut Context<'_, Self>) {
@@ -836,22 +944,79 @@ impl Workspace {
             } else {
                 window.focus_next(cx);
             }
+            if self.browser_picker.is_some() {
+                if let Some(index) = self
+                    .browser_picker_focus
+                    .iter()
+                    .position(|f| f.is_focused(window))
+                {
+                    self.picker_scroll.scroll_to_item(index / 3);
+                    cx.notify();
+                }
+            }
             cx.stop_propagation();
             return;
         }
-        if event.keystroke.modifiers.modified() {
-            return;
-        }
+        let mods = event.keystroke.modifiers;
+        let key = event.keystroke.key.as_str();
+        let select_shortcut = key.eq_ignore_ascii_case("a")
+            && mods.secondary(cx)
+            && mods.number_of_modifiers() == 1 + u8::from(mods.shift);
         if self.browser_picker.is_some() {
-            if event.keystroke.key == "escape" {
+            if select_shortcut {
+                self.action(
+                    if mods.shift {
+                        "picker-none"
+                    } else {
+                        "picker-all"
+                    },
+                    window,
+                    cx,
+                );
+                cx.stop_propagation();
+            } else if key == "escape" && !mods.modified() {
                 self.action("picker-cancel", window, cx);
+                cx.stop_propagation();
             }
             return;
         }
         let count = self.visible_count();
-        match event.keystroke.key.as_str() {
-            "up" if count > 0 => self.cursor = self.cursor.saturating_sub(1),
-            "down" if count > 0 => self.cursor = (self.cursor + 1).min(count - 1),
+        if count > 0 && !self.settings && select_shortcut {
+            self.action(
+                if mods.shift { "list-none" } else { "list-all" },
+                window,
+                cx,
+            );
+            cx.stop_propagation();
+            return;
+        }
+        if !self.focus.is_focused(window) && !self.list_focus.is_focused(window) {
+            return;
+        }
+        if count > 0
+            && matches!(key, "up" | "down" | "home" | "end")
+            && !mods.platform
+            && !mods.control
+            && !mods.alt
+        {
+            let to = match key {
+                "up" => self.cursor.saturating_sub(1),
+                "down" => self.cursor.saturating_add(1).min(count - 1),
+                "home" => 0,
+                _ => count - 1,
+            };
+            self.move_cursor(to, mods.shift);
+            window.focus(&self.list_focus, cx);
+            self.scroll
+                .scroll_to_item(to, gpui::ScrollStrategy::Nearest);
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
+        if mods.modified() {
+            return;
+        }
+        match key {
             "space" if count > 0 => {
                 let Some(id) = self
                     .doc
@@ -861,17 +1026,10 @@ impl Workspace {
                 else {
                     return;
                 };
-                if !self.selected.remove(&id) {
-                    self.selected.insert(id);
-                }
+                self.toggle_row(self.cursor, id, false, window, cx);
             }
-            "a" if count > 0 => {
-                if let Some(doc) = &self.doc {
-                    self.selected = (0..count)
-                        .filter_map(|row| doc.items.get(self.document_index(row)?).map(|i| i.id))
-                        .collect();
-                }
-            }
+            "a" if count > 0 => self.select_visible(true),
+            "escape" if count > 0 => self.select_visible(false),
             "k" => self.decide(Decision::Keep, cx),
             "r" => self.decide(Decision::Remove, cx),
             "u" => {
@@ -887,6 +1045,7 @@ impl Workspace {
             self.scroll
                 .scroll_to_item(self.cursor, gpui::ScrollStrategy::Nearest);
         }
+        cx.stop_propagation();
         cx.notify();
     }
 
@@ -897,8 +1056,22 @@ impl Workspace {
         match id {
             "import" => self.import_browsers(window, cx),
             "picker-import" => self.request_replace("picker-import", window, cx),
+            "picker-all" | "picker-none" | "picker-bookmarks" | "picker-reading" => {
+                if let Some(picker) = &mut self.browser_picker {
+                    let bulk = match id {
+                        "picker-all" => source_selection::Bulk::All,
+                        "picker-none" => source_selection::Bulk::None,
+                        "picker-bookmarks" => source_selection::Bulk::Bookmarks,
+                        _ => source_selection::Bulk::Reading,
+                    };
+                    source_selection::apply(picker, bulk);
+                    cx.notify();
+                }
+            }
             "picker-cancel" => {
                 self.browser_picker = None;
+                self.drag = None;
+                window.focus(&self.controls["import"], cx);
                 self.message = "Browser import cancelled; current review is unchanged.".into();
                 cx.notify();
             }
@@ -928,10 +1101,15 @@ impl Workspace {
             "check" => self.check(window, cx),
             "refresh" => self.refresh(window, cx),
             "keep" => self.decide(Decision::Keep, cx),
+            "list-all" | "list-none" => {
+                self.select_visible(id == "list-all");
+                window.focus(&self.list_focus, cx);
+                cx.notify();
+            }
             "duplicates" => {
                 self.show_duplicates = !self.show_duplicates;
                 self.cursor = 0;
-                self.selected.clear();
+                self.select_visible(false);
                 self.scroll.scroll_to_item(0, gpui::ScrollStrategy::Nearest);
                 cx.notify();
             }
@@ -951,6 +1129,7 @@ impl Workspace {
                 }
             }
             "select-dead" => {
+                self.selection_range.reset();
                 let now = chrono::Utc::now();
                 if let Some(doc) = &self.doc {
                     self.selected = doc
@@ -1126,7 +1305,7 @@ impl Render for Workspace {
                 .border_1()
                 .border_color(rgb(border))
                 .cursor_pointer()
-                .hover(|s| s.bg(rgb(0x8baad0)))
+                .hover(|s| s.bg(rgb(if dark { 0x34435a } else { 0xe1ebf7 })))
                 .child(label)
         };
         if let Some(picker) = &self.browser_picker {
@@ -1136,45 +1315,83 @@ impl Render for Workspace {
                 .map(|(_, b, l)| usize::from(*b) + usize::from(*l))
                 .sum::<usize>();
             let summary = if lang.prefers_chinese() {
-                format!("发现 {} 个安装位置 · 已选择 {chosen} 个来源", picker.len())
+                format!(
+                    "发现 {} 个安装位置 · 已选择 {chosen} 个来源（尚未导入）",
+                    picker.len()
+                )
             } else {
                 format!(
-                    "{} installations · {chosen} collections selected",
+                    "{} installations · {chosen} collections selected (not yet imported)",
                     picker.len()
                 )
             };
-            return div().size_full().track_focus(&self.focus).on_key_down(cx.listener(Self::key_down)).p_5().flex().flex_col().gap_3().bg(rgb(bg)).text_color(rgb(ink))
-                .child(div().flex().items_center().gap_3().child(img(self.logo.clone()).size(px(64.))).child(div().flex().flex_col().child(div().text_2xl().font_weight(gpui::FontWeight::BOLD).child(copy::text(lang, "Choose browser sources"))).child(summary)))
-                .child(copy::tr(lang, "点图标可选中或取消该浏览器的所有可用来源，也可单选收藏夹或阅读列表。只有点“导入已选来源”才会读取。", "Click a browser icon to toggle its available collections, or choose bookmarks and reading lists separately. Nothing is read until you import."))
+            return div().size_full().track_focus(&self.focus).on_key_down(cx.listener(Self::key_down))
+                .capture_any_mouse_down(cx.listener(|this, _, _, _| { this.drag = None; this.suppress_drag_click = false; }))
+                .on_mouse_up(gpui::MouseButton::Left, cx.listener(|this, _, _, _| this.drag = None))
+                .on_mouse_up_out(gpui::MouseButton::Left, cx.listener(|this, _, _, _| this.drag = None))
+                .p_5().flex().flex_col().gap_3().bg(rgb(bg)).text_color(rgb(ink))
+                .child(div().flex().items_center().gap_3().child(img(self.logo.clone()).size(px(64.))).child(div().flex().flex_col().child(div().text_2xl().font_weight(gpui::FontWeight::BOLD).child(copy::text(lang, "Choose browser sources"))).child(div().id("picker-summary").role(gpui::Role::Label).aria_label(summary.clone()).child(summary))))
+                .child(copy::tr(lang, "点击选择，或按住选择框拖过多行批量选择或取消；拖动沿用起始列。只有点“导入已选来源”才会读取。", "Click to select, or press and drag a checkbox across rows to select or clear the starting column. Nothing is read until you import."))
+                .child(div().flex().items_center().flex_wrap().gap_2().child(button("picker-all", copy::tr(lang, "全选", "Select all"))).child(button("picker-none", copy::tr(lang, "全不选", "Select none"))).child(button("picker-bookmarks", copy::tr(lang, "仅收藏夹", "Bookmarks only"))).child(button("picker-reading", copy::tr(lang, "仅阅读列表", "Reading lists only"))))
                 .when(!self.browser_picker_issues.is_empty(), |v| v.child(div().text_sm().text_color(rgb(muted)).child(format!("{}: {}", copy::tr(lang, "未能检查的位置", "Locations unavailable"), self.browser_picker_issues.len()))))
                 .when(picker.is_empty(), |v| v.child(copy::tr(lang, "没有发现可导入的安装位置。返回后可改为打开已导出的 HTML。", "No installations found. Go back to open an exported HTML file.")))
-                .child(div().id("browser-catalog").flex_1().min_h_0().overflow_y_scroll().children(picker.iter().enumerate().map(|(i, (install, bookmarks, reading))| {
-                    let toggle = |col: usize, checked: bool, label: &'static str| {
+                .child(div().id("browser-catalog").track_scroll(&self.picker_scroll).flex_1().min_h_0().overflow_y_scroll().children(picker.iter().enumerate().map(|(i, row)| {
+                    let (install, bookmarks, reading) = row;
+                    let toggle = |col: usize, state: source_selection::State, label: &'static str| {
                         let weak = cx.entity().downgrade();
                         let label = copy::text(lang, label);
-                        div().id(("picker-collection", i*3+col)).role(gpui::Role::Button).aria_selected(checked)
-                            .aria_label(format!("{} · {label} · {}", install.name, copy::text(lang, if checked { "selected" } else { "not selected" })))
+                        let (toggled, mark, status) = match state {
+                            source_selection::State::On => (gpui::Toggled::True, "☑", copy::tr(lang, "已选择", "selected")),
+                            source_selection::State::Off => (gpui::Toggled::False, "☐", copy::tr(lang, "未选择", "not selected")),
+                            source_selection::State::Mixed => (gpui::Toggled::Mixed, "▣", copy::tr(lang, "部分选择", "partially selected")),
+                        };
+                        div().id(("picker-collection", i*3+col)).role(gpui::Role::CheckBox).aria_toggled(toggled)
+                            .aria_label(format!("{} · {label} · {status}", install.name))
                             .track_focus(&self.browser_picker_focus[i*3+col]).focus_visible(|s| s.border_2().border_color(rgb(0x3985dd)))
-                            .rounded_md().border_1().px_3().py_2().cursor_pointer().border_color(rgb(if checked {0x3985dd} else {border}))
-                            .on_click(cx.listener(move |this, _, _, cx| this.toggle_collection(i,col,cx)))
+                            .rounded_md().border_1().px_3().py_2().cursor_pointer().border_color(rgb(if state != source_selection::State::Off {0x3985dd} else {border}))
+                            .on_mouse_down(gpui::MouseButton::Left, cx.listener(move |this, _, _, _| this.begin_drag(Some(col), i, state != source_selection::State::On)))
+                            .on_click(cx.listener(move |this, _, _, cx| { if !this.suppress_drag_click { this.toggle_collection(i,col,cx); } }))
                             .on_key_down(cx.listener(move |this, e: &gpui::KeyDownEvent, _, cx| {
                                 if matches!(e.keystroke.key.as_str(), "space"|"enter") && !e.keystroke.modifiers.modified() { this.toggle_collection(i,col,cx); cx.stop_propagation(); }
                             }))
                             .on_a11y_action(gpui::AccessibleAction::Click, move |_, _, cx| { let _ = weak.update(cx, |this,cx| this.toggle_collection(i,col,cx)); })
-                            .when_else(col == 2, |v| match browser_marks::asset_path(&install.name) {
-                                Some(path) => v.child(img(path).size(px(32.))),
-                                None => v.child(install.name.chars().next().unwrap_or('•').to_string()),
-                            }, |v| v.child(format!("{}  {label}", if checked {"☑"} else {"☐"})))
+                            .when_else(col == 2, |v| {
+                                let v = match browser_marks::asset_path(&install.name) {
+                                    Some(path) => v.child(img(path).size(px(32.))),
+                                    None => v.child(install.name.chars().next().unwrap_or('•').to_string()),
+                                };
+                                v.flex().gap_2().items_center().child(format!("{mark} {status}"))
+                            }, |v| v.child(format!("{mark}  {label}")))
                     };
-                    div().w_full().flex().items_center().gap_3().p_3().bg(rgb(panel)).border_b_1().border_color(rgb(border))
-                        .child(toggle(2, *bookmarks && (*reading || matches!(install.kind, crate::data_types::models::BrowserKind::Firefox(_))), copy::tr(lang, "所有可用来源", "All available collections")))
-                        .child(div().flex_1().min_w_0().flex().flex_col().child(install.name.clone()).child(div().truncate().text_xs().text_color(rgb(muted)).child(install.root_path.to_string_lossy().into_owned())))
-                        .child(toggle(0, *bookmarks, "Bookmarks"))
-                        .when_else(!matches!(install.kind, crate::data_types::models::BrowserKind::Firefox(_)), |v| v.child(toggle(1, *reading, "Reading list")), |v| v.child(div().text_sm().text_color(rgb(muted)).child(copy::tr(lang, "阅读列表不支持", "Reading list unsupported"))))
+                    div().id(("picker-row", i)).w_full().flex().items_center().gap_3().p_3()
+                        .bg(rgb(if *bookmarks || *reading { if dark { 0x29394d } else { 0xe7eff8 } } else { panel })).border_b_1().border_color(rgb(border))
+                        .on_mouse_move(cx.listener(move |this, e: &gpui::MouseMoveEvent, _, cx| { if e.dragging() { this.sweep_picker(i, cx); } }))
+                        .on_mouse_up(gpui::MouseButton::Left, cx.listener(move |this, _, _, cx| this.sweep_picker(i, cx)))
+                        .child(toggle(2, source_selection::state(row), copy::tr(lang, "所有可用来源", "All available collections")))
+                        .child(div().id(("browser-name", i)).flex_1().min_w_0().flex().flex_col().cursor_pointer()
+                            .on_mouse_down(gpui::MouseButton::Left, cx.listener({ let select = source_selection::state(row) != source_selection::State::On; move |this, _, _, _| this.begin_drag(Some(2), i, select) }))
+                            .on_click(cx.listener(move |this, _, _, cx| { if !this.suppress_drag_click { this.toggle_collection(i, 2, cx); } }))
+                            .child(install.name.clone()).child(div().truncate().text_xs().text_color(rgb(muted)).child(install.root_path.to_string_lossy().into_owned())))
+                        .child(toggle(0, if *bookmarks { source_selection::State::On } else { source_selection::State::Off }, "Bookmarks"))
+                        .when_else(!matches!(install.kind, crate::data_types::models::BrowserKind::Firefox(_)), |v| v.child(toggle(1, if *reading { source_selection::State::On } else { source_selection::State::Off }, "Reading list")), |v| v.child(div().text_sm().text_color(rgb(muted)).child(copy::tr(lang, "阅读列表不支持", "Reading list unsupported"))))
                 })))
                 .child(div().flex().items_center().gap_3().child(button("picker-cancel", "Back")).when_else(chosen > 0, |v| v.child(button("picker-import", "Import selected")), |v| v.child(div().text_color(rgb(muted)).child(copy::tr(lang, "请选择至少一个来源", "Select a collection to continue")))));
         }
         let count = self.doc.as_ref().map_or(0, |d| d.items.len());
+        let visible = self.visible_count();
+        let selected = self.selected.len();
+        let summary = if self.prefs.language.prefers_chinese() {
+            format!(
+                "共 {count} 条书签 · 当前列表选中 {selected}/{visible} · 已标记 {}",
+                self.decisions.len()
+            )
+        } else {
+            format!(
+                "{count} bookmarks · {selected} of {visible} in this list selected · {} decisions",
+                self.decisions.len()
+            )
+        };
+        let list_has_focus = self.list_focus.is_focused(window);
         let rows = uniform_list(
             "bookmark-list",
             self.visible_count(),
@@ -1246,12 +1463,27 @@ impl Render for Workspace {
                         Some(
                             div()
                                 .id(("row", id))
-                                .role(gpui::Role::ListItem)
+                                .role(gpui::Role::CheckBox)
+                                .aria_description(if this.show_duplicates {
+                                    url.clone()
+                                } else {
+                                    format!("{}   {}", item.path.join(" / "), item.url)
+                                })
+                                .aria_toggled(if selected {
+                                    gpui::Toggled::True
+                                } else {
+                                    gpui::Toggled::False
+                                })
+                                .aria_position_in_set(index + 1)
+                                .aria_size_of_set(visible)
+                                .when(list_has_focus && index == this.cursor, |v| {
+                                    v.aria_active_descendant()
+                                })
                                 .on_a11y_action(
                                     gpui::AccessibleAction::Click,
                                     move |_, window, cx| {
                                         let _ = weak.update(cx, |this, cx| {
-                                            this.toggle_row(index, id, window, cx)
+                                            this.toggle_row(index, id, false, window, cx)
                                         });
                                     },
                                 )
@@ -1284,9 +1516,45 @@ impl Render for Workspace {
                                     panel
                                 }))
                                 .cursor_pointer()
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    this.toggle_row(index, id, window, cx);
-                                }))
+                                .on_mouse_down(
+                                    gpui::MouseButton::Left,
+                                    cx.listener(move |this, event: &gpui::MouseDownEvent, _, _| {
+                                        if !event.modifiers.shift {
+                                            this.begin_drag(
+                                                None,
+                                                index,
+                                                !this.selected.contains(&id),
+                                            );
+                                        }
+                                    }),
+                                )
+                                .on_mouse_move(cx.listener(
+                                    move |this, event: &gpui::MouseMoveEvent, window, cx| {
+                                        if event.dragging() {
+                                            this.sweep_bookmarks(index, window, cx);
+                                        }
+                                    },
+                                ))
+                                .on_mouse_up(
+                                    gpui::MouseButton::Left,
+                                    cx.listener(move |this, _, window, cx| {
+                                        this.sweep_bookmarks(index, window, cx)
+                                    }),
+                                )
+                                .on_click(cx.listener(
+                                    move |this, click: &gpui::ClickEvent, window, cx| {
+                                        if this.suppress_drag_click {
+                                            return;
+                                        }
+                                        this.toggle_row(
+                                            index,
+                                            id,
+                                            click.modifiers().shift,
+                                            window,
+                                            cx,
+                                        );
+                                    },
+                                ))
                                 .child(if selected { "☑" } else { "☐" })
                                 .child(
                                     div()
@@ -1347,7 +1615,11 @@ impl Render for Workspace {
         .flex_1()
         .min_h_0()
         .w_full();
-        div().size_full().track_focus(&self.focus).focus_visible(|s| s.border_2().border_color(rgb(0x3985dd))).on_key_down(cx.listener(Self::key_down)).flex().bg(rgb(bg)).text_color(rgb(ink)).child(
+        div().size_full().track_focus(&self.focus).focus_visible(|s| s.border_2().border_color(rgb(0x3985dd))).on_key_down(cx.listener(Self::key_down))
+            .capture_any_mouse_down(cx.listener(|this, _, _, _| { this.drag = None; this.suppress_drag_click = false; }))
+            .on_mouse_up(gpui::MouseButton::Left, cx.listener(|this, _, _, _| this.drag = None))
+            .on_mouse_up_out(gpui::MouseButton::Left, cx.listener(|this, _, _, _| this.drag = None))
+            .flex().bg(rgb(bg)).text_color(rgb(ink)).child(
             div().id("source-rail").w(px(232.)).flex_shrink_0().h_full().overflow_y_scroll().p_4().flex().flex_col().gap_3().bg(rgb(panel)).border_r_1().border_color(rgb(border))
                 .child(img(self.logo.clone()).w(px(180.)).h(px(150.)).object_fit(gpui::ObjectFit::Contain))
                 .child(div().text_xl().font_weight(gpui::FontWeight::BOLD).child("BomaklC"))
@@ -1363,8 +1635,8 @@ impl Render for Workspace {
                 .child(button("language", "Language: cycle"))
         ).child(div().flex_1().min_w_0().h_full().p_5().flex().flex_col().gap_3()
             .child(div().text_2xl().font_weight(gpui::FontWeight::BOLD).child(copy::text(self.prefs.language, "Bookmark health")))
-            .child(div().text_sm().text_color(rgb(muted)).child(if self.prefs.language.prefers_chinese() { format!("{count} 条书签 · 选中 {} · 已标记 {}", self.selected.len(), self.decisions.len()) } else { format!("{count} bookmarks · {} selected · {} decisions", self.selected.len(), self.decisions.len()) }))
-            .when(self.doc.is_some(), |view| view.child(div().flex().flex_wrap().gap_2().child(button("duplicates", if self.show_duplicates { "All bookmarks" } else { "Exact duplicates" })).child(button("check", "Check health")).when(self.scan.is_some(), |bar| bar.child(button("refresh", "Refresh check"))).when(!self.show_duplicates, |bar| bar.child(button("select-dead", "Select confirmed dead"))).when(!self.selected.is_empty(), |bar| bar.child(button("keep", "Keep selected")).child(button("remove", "Remove selected"))).when(!self.undo.is_empty(), |bar| bar.child(button("undo", "Undo"))).child(button("export", "Export copy…"))))
+            .child(div().id("review-counts").role(gpui::Role::Status).aria_label(summary.clone()).text_sm().text_color(rgb(muted)).child(summary))
+.when(self.doc.is_some(), |view| view.child(div().flex().flex_wrap().gap_2().child(button("duplicates", if self.show_duplicates { "All bookmarks" } else { "Exact duplicates" })).child(button("check", "Check health")).when(self.scan.is_some(), |bar| bar.child(button("refresh", "Refresh check"))).when(!self.show_duplicates, |bar| bar.child(button("select-dead", "Select confirmed dead"))).when(!self.undo.is_empty(), |bar| bar.child(button("undo", "Undo"))).child(button("export", "Export copy…"))))
             .when(self.show_duplicates, |view| {
                 let groups = self.duplicates.groups;
                 let copies = self.duplicates.copies();
@@ -1372,7 +1644,10 @@ impl Render for Workspace {
                 view.child(div().id("duplicate-summary").role(gpui::Role::Status).aria_label(label.clone()).flex().flex_wrap().gap_2().items_center().child(label).when(copies > 0, |bar| bar.child(button("mark-copies", "Mark duplicate copies"))))
             })
             .child(div().flex().gap_2().items_center().when_some(busy_indicator, |row, indicator| row.child(indicator)).child(div().text_sm().text_color(rgb(muted)).child(copy::text(self.prefs.language, if self.message.is_empty() { "Import bookmarks or try the sample to begin." } else { &self.message }).to_owned())))
-            .when(count > 0, |view| view.child(div().text_sm().text_color(rgb(muted)).child(copy::text(self.prefs.language, "Keyboard: ↑/↓ move · Space select · A select all · K keep · R remove · U undo · O open · E export"))))
+            .when(visible > 0, |view| view.child(div().flex().items_center().flex_wrap().gap_2()
+                .child(button("list-all", if self.show_duplicates { "Select duplicate list" } else { "Select all bookmarks" }))
+                .child(button("list-none", "Deselect all"))
+                .child(div().text_sm().text_color(rgb(muted)).child(copy::text(self.prefs.language, "Click to pick · drag across rows to select or clear · Shift + arrows for a range")))))
             .when(self.settings, |view| view.child(div().p_3().bg(rgb(panel)).flex().flex_wrap().gap_2()
                 .child(button("route", "Route: toggle direct/proxy"))
                 .child(button("host", "Proxy host: toggle"))
@@ -1390,8 +1665,14 @@ impl Render for Workspace {
                 .child(div().text_2xl().font_weight(gpui::FontWeight::BOLD).child(copy::tr(self.prefs.language, "把散落的书签整理成一份 HTML。", "Turn scattered bookmarks into one HTML file.")))
                 .child(copy::tr(self.prefs.language, "从左侧导入浏览器或 HTML，也可以先试用示例。", "Import browsers or an HTML file on the left, or try the sample first."))
                 .child(div().text_sm().text_color(rgb(muted)).child(copy::tr(self.prefs.language, "01  导入来源      02  复核健康状态      03  导出新副本", "01  Collect sources      02  Review link health      03  Export a new copy")))))
-            .when(self.doc.is_some(), |view| view.child(rows))
-            .when_some(self.doc.as_ref().and_then(|doc| doc.items.get(self.document_index(self.cursor)?)).filter(|_| !self.selected.is_empty()), |view, item| view.child(div().id("detail-strip").overflow_x_scroll().whitespace_nowrap().text_sm().text_color(rgb(muted)).child(format!("{}  ·  {}  ·  {}", item.path.join(" / "), item.title, item.url))))
+            .when(self.doc.is_some(), |view| view.child(div().id("review-selection-list").role(gpui::Role::List)
+                .aria_label(copy::text(self.prefs.language, "Bookmark selection"))
+                .track_focus(&self.list_focus).focus_visible(|s| s.border_2().border_color(rgb(0x3985dd)))
+                .flex().flex_col().flex_1().min_h_0().child(rows)))
+            .when(visible > 0, |v| v.child(div().h(px(42.)).flex_shrink_0().flex().items_center().gap_2()
+                .when_else(selected > 0, |bar| bar.child(button("keep", "Keep selected")).child(button("remove", "Remove selected"))
+                    .when_some(self.doc.as_ref().and_then(|doc| doc.items.get(self.document_index(self.cursor)?)), |bar, item| bar.child(div().id("detail-strip").flex_1().min_w_0().overflow_x_scroll().whitespace_nowrap().text_sm().text_color(rgb(muted)).child(format!("{}  ·  {}  ·  {}", item.path.join(" / "), item.title, item.url)))),
+                    |bar| bar.child(div().text_sm().text_color(rgb(muted)).child(copy::tr(self.prefs.language, "选中书签后，可在这里标记保留或移除。", "Select bookmarks to mark them for keeping or removal here."))))))
             .when(!self.source_details.is_empty(), |view| view.child(div().id("sources").max_h(px(120.)).overflow_y_scroll().text_sm().text_color(rgb(muted)).children(self.source_details.iter().enumerate().map(|(idx, source)| {
                 let zh = self.prefs.language.prefers_chinese();
                 let line = format!("{} · {} · {} · {} · {} · {}", source.browser, source.profile, copy::collection_label(zh, &source.collection), copy::source_label(zh, source.state), source.count.map(|n| n.to_string()).unwrap_or_else(|| "—".into()), source.detail);

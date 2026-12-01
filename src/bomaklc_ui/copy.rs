@@ -88,7 +88,13 @@ pub fn text(language: LanguageChoice, english: &str) -> &str {
         "Undo" => "撤销",
         "Export copy…" => "导出副本…",
         "Import bookmarks or try the sample to begin." => "导入书签或试用示例以开始。",
-        "Keyboard: ↑/↓ move · Space select · A select all · K keep · R remove · U undo · O open · E export" => "键盘：↑/↓ 移动 · 空格选择 · A 全选 · K 保留 · R 移除 · U 撤销 · O 打开 · E 导出",
+        "Select all bookmarks" => "全选书签",
+        "Select duplicate list" => "全选查重列表",
+        "Deselect all" => "取消选择",
+        "Bookmark selection" => "书签选择列表",
+        "Click to pick · drag across rows to select or clear · Shift + arrows for a range" => {
+            "逐条点选 · 按住划过可勾选或取消 · Shift＋上下键选择一段"
+        }
         "Keep" => "保留",
         "Remove" => "移除",
         "Unreviewed" => "未审阅",
@@ -110,22 +116,32 @@ pub fn text(language: LanguageChoice, english: &str) -> &str {
         "Import selected" => "导入已选来源",
         "Back" => "返回",
         "Looking for browser installations…" => "正在查找可选择的浏览器…",
-        "Browser import cancelled; current review is unchanged." => "已取消导入，原审阅内容未改变。",
+        "Browser import cancelled; current review is unchanged." => {
+            "已取消导入，原审阅内容未改变。"
+        }
         "Cancel import" => "取消导入",
         "selected" => "已选中",
         "not selected" => "未选中",
         "Discard review decisions?" => "放弃审阅决定？",
-        "Importing another collection discards the current unsaved review decisions." => "导入其他书签集将放弃当前尚未保存的审阅决定。",
+        "Importing another collection discards the current unsaved review decisions." => {
+            "导入其他书签集将放弃当前尚未保存的审阅决定。"
+        }
         "Bookmarks HTML" => "书签 HTML 文件",
         "Reading bookmarks…" => "正在读取书签…",
         "Reading browser profiles and reading lists…" => "正在读取浏览器配置和阅读列表…",
         "A check is already running; refresh its status." => "已有检测正在运行，请刷新查看状态。",
         "Starting check…" => "正在启动检测…",
-        "Check started. Use Refresh check to see progress." => "检测已启动。请使用“刷新检测”查看进度。",
+        "Check started. Use Refresh check to see progress." => {
+            "检测已启动。请使用“刷新检测”查看进度。"
+        }
         "Check complete and verified" => "检测已完成并验证",
         "Export reviewed copy?" => "导出审阅后的副本？",
-        "Settings were not saved because the existing settings could not be read." => "现有设置无法读取，因此未保存设置。",
-        "Settings saved; network changes apply to new checks" => "设置已保存；网络更改会应用于新检测",
+        "Settings were not saved because the existing settings could not be read." => {
+            "现有设置无法读取，因此未保存设置。"
+        }
+        "Settings saved; network changes apply to new checks" => {
+            "设置已保存；网络更改会应用于新检测"
+        }
         "Route: toggle direct/proxy" => "连接方式：切换直连或代理",
         "Proxy host: toggle" => "代理主机：切换",
         "DNS: cycle provider" => "DNS：切换服务商",

@@ -127,7 +127,13 @@ cargo run --features gpui-ui --bin bomaklc -- \
 
 The GPUI review window runs independently of ChatGPT. `--db` and `--source-review` are optional; missing health evidence is untested, never dead.
 
+In the browser picker, use **Select all**, **Select none**, **Bookmarks only** or **Reading lists only** as a starting point, then toggle individual boxes. A partially selected browser has a mixed checkbox; unsupported collections are never included. No preset starts an import.
+
+In the bookmark list, click or press Space to toggle individual entries. Shift-click or Shift–Up/Down extends or shrinks a range; unrelated selections stay selected. Home/End move to the ends. **Select all** applies only to the displayed list (including in duplicate view). Command-A on macOS or Ctrl-A on other platforms selects all; add Shift to clear. Escape clears a list selection, or returns from the browser picker without importing. Selection alone does not mark anything for removal.
+
 Select bookmarks to keep or remove and export a new HTML copy. The original HTML and browser profiles remain untouched.
+
+**Mouse painting:** Press and drag from an unchecked bookmark to select the rows you cross, or start on a checked one to clear them. Going back over a row does not flip it again. In the browser picker, start from a name or icon to paint whole installations, or from a collection checkbox to paint only that column. No modifier key is required.
 
 
 
