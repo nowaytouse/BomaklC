@@ -1,0 +1,3589 @@
+[
+  {
+    "name": "login",
+    "folder_name": "登录入口",
+    "folder_name_en": "Login Portals",
+    "url_patterns": [
+      "login",
+      "signin",
+      "sign-in",
+      "sign_in",
+      "auth",
+      "sso",
+      "oauth",
+      "accounts."
+    ],
+    "domain_patterns": [
+      "login.",
+      "auth.",
+      "sso.",
+      "id.",
+      "account.",
+      "accounts."
+    ],
+    "path_patterns": [
+      "/login",
+      "/signin",
+      "/sign-in",
+      "/auth",
+      "/sso",
+      "/oauth",
+      "/account/login"
+    ],
+    "title_patterns": [
+      "登录",
+      "登入",
+      "sign in",
+      "log in"
+    ],
+    "priority": 100,
+    "description": "Login and authentication pages",
+    "specificity": 160
+  },
+  {
+    "name": "social",
+    "folder_name": "社交媒体",
+    "folder_name_en": "Social Media",
+    "url_patterns": [],
+    "domain_patterns": [
+      "twitter.com",
+      "x.com",
+      "facebook.com",
+      "instagram.com",
+      "linkedin.com",
+      "weibo.com",
+      "weixin.qq.com",
+      "douyin.com",
+      "tiktok.com",
+      "reddit.com",
+      "discord.com",
+      "telegram.org",
+      "whatsapp.com",
+      "snapchat.com",
+      "pinterest.com",
+      "tumblr.com",
+      "mastodon.",
+      "threads.net",
+      "t.me",
+      "telegram.me",
+      "telegra.ph",
+      "redd.it",
+      "misskey.io",
+      "pleroma.",
+      "lemmy.",
+      "blueskyweb.xyz",
+      "bsky.app",
+      "vk.com",
+      "xiaohongshu.com"
+    ],
+    "path_patterns": [],
+    "title_patterns": [],
+    "priority": 90,
+    "description": "Social media platforms",
+    "specificity": 50
+  },
+  {
+    "name": "video",
+    "folder_name": "视频流媒体",
+    "folder_name_en": "Video & Streaming",
+    "url_patterns": [],
+    "domain_patterns": [
+      "youtube.com",
+      "youtu.be",
+      "bilibili.com",
+      "netflix.com",
+      "hulu.com",
+      "disneyplus.com",
+      "primevideo.com",
+      "twitch.tv",
+      "vimeo.com",
+      "iqiyi.com",
+      "youku.com",
+      "v.qq.com",
+      "mgtv.com",
+      "tv.sohu.com",
+      "crunchyroll.com",
+      "douyu.com",
+      "huya.com"
+    ],
+    "path_patterns": [
+      "/video",
+      "/watch",
+      "/play"
+    ],
+    "title_patterns": [],
+    "priority": 85,
+    "description": "Video and streaming platforms",
+    "specificity": 150
+  },
+  {
+    "name": "dev",
+    "folder_name": "开发工具",
+    "folder_name_en": "Development Tools",
+    "url_patterns": [],
+    "domain_patterns": [
+      "github.com",
+      "gitlab.com",
+      "bitbucket.org",
+      "stackoverflow.com",
+      "codepen.io",
+      "jsfiddle.net",
+      "codesandbox.io",
+      "replit.com",
+      "npmjs.com",
+      "crates.io",
+      "pypi.org",
+      "rubygems.org",
+      "hub.docker.com",
+      "vercel.com",
+      "netlify.com",
+      "heroku.com",
+      "aws.amazon.com",
+      "console.cloud.google.com",
+      "portal.azure.com",
+      "developer.mozilla.org",
+      "devdocs.io",
+      "docs.rs",
+      "codeberg.org",
+      "sourceforge.net",
+      "sr.ht",
+      "gitea.com",
+      "gitlab.gnome.org",
+      "gitlab.freedesktop.org",
+      "invent.kde.org",
+      "git.sr.ht",
+      "0xacab.org",
+      "framagit.org",
+      "greasyfork.org",
+      "openuserjs.org",
+      "userscripts-mirror.org",
+      "addons.mozilla.org",
+      "chrome.google.com/webstore",
+      "mybrowseraddon.com",
+      "webextension.org",
+      "colab.research.google.com",
+      "jupyter.org",
+      "kaggle.com",
+      "gist.github.com",
+      "readthedocs.io",
+      "gitbook.io",
+      "dev.to",
+      "hashnode.dev",
+      "hackernoon.com",
+      "cursor.com",
+      "vultr.com",
+      "digitalocean.com",
+      "cloudflare.com"
+    ],
+    "path_patterns": [
+      "/api/",
+      "/docs/",
+      "/documentation",
+      "/developer",
+      "/sdk"
+    ],
+    "title_patterns": [
+      "api 文档",
+      "api doc",
+      "developer",
+      "开发者"
+    ],
+    "priority": 80,
+    "description": "Development and programming tools",
+    "specificity": 160
+  },
+  {
+    "name": "shopping",
+    "folder_name": "购物网站",
+    "folder_name_en": "Shopping",
+    "url_patterns": [
+      "cart",
+      "checkout",
+      "shop.",
+      "store."
+    ],
+    "domain_patterns": [
+      "amazon.",
+      "ebay.com",
+      "aliexpress.com",
+      "taobao.com",
+      "tmall.com",
+      "jd.com",
+      "pinduoduo.com",
+      "shopify.com",
+      "etsy.com",
+      "walmart.com",
+      "target.com",
+      "bestbuy.com",
+      "newegg.com"
+    ],
+    "path_patterns": [
+      "/cart",
+      "/checkout",
+      "/shop",
+      "/product",
+      "/item"
+    ],
+    "title_patterns": [
+      "购物",
+      "商城",
+      "店铺",
+      "shop",
+      "store"
+    ],
+    "priority": 75,
+    "description": "E-commerce and shopping sites",
+    "specificity": 160
+  },
+  {
+    "name": "news",
+    "folder_name": "新闻资讯",
+    "folder_name_en": "News & Media",
+    "url_patterns": [],
+    "domain_patterns": [
+      "news.google.com",
+      "cnn.com",
+      "bbc.com",
+      "reuters.com",
+      "nytimes.com",
+      "theguardian.com",
+      "wsj.com",
+      "bloomberg.com",
+      "cnbc.com",
+      "sina.com.cn",
+      "163.com",
+      "sohu.com",
+      "qq.com/news",
+      "ifeng.com",
+      "thepaper.cn",
+      "36kr.com",
+      "huxiu.com"
+    ],
+    "path_patterns": [
+      "/news",
+      "/article",
+      "/story"
+    ],
+    "title_patterns": [
+      "新闻",
+      "资讯",
+      "news",
+      "breaking"
+    ],
+    "priority": 70,
+    "description": "News and media sites",
+    "specificity": 160
+  },
+  {
+    "name": "docs",
+    "folder_name": "文档参考",
+    "folder_name_en": "Documentation",
+    "url_patterns": [
+      "docs.",
+      "documentation.",
+      "wiki.",
+      "manual."
+    ],
+    "domain_patterns": [
+      "wikipedia.org",
+      "wikimedia.org",
+      "readthedocs.io",
+      "gitbook.io"
+    ],
+    "path_patterns": [
+      "/docs",
+      "/wiki",
+      "/manual",
+      "/guide",
+      "/tutorial",
+      "/reference",
+      "/help"
+    ],
+    "title_patterns": [
+      "文档",
+      "手册",
+      "教程",
+      "指南",
+      "documentation",
+      "manual",
+      "guide"
+    ],
+    "priority": 65,
+    "description": "Documentation and reference materials",
+    "specificity": 160
+  },
+  {
+    "name": "cloud",
+    "folder_name": "云存储",
+    "folder_name_en": "Cloud Storage",
+    "url_patterns": [],
+    "domain_patterns": [
+      "drive.google.com",
+      "dropbox.com",
+      "onedrive.live.com",
+      "box.com",
+      "mega.nz",
+      "mega.io",
+      "swisstransfer.com",
+      "icloud.com",
+      "pan.baidu.com",
+      "weiyun.com",
+      "115.com",
+      "mega.nz"
+    ],
+    "path_patterns": [
+      "/drive",
+      "/files",
+      "/storage"
+    ],
+    "title_patterns": [
+      "云盘",
+      "网盘",
+      "cloud drive"
+    ],
+    "priority": 60,
+    "description": "Cloud storage services",
+    "specificity": 160
+  },
+  {
+    "name": "email",
+    "folder_name": "邮箱通讯",
+    "folder_name_en": "Email & Communication",
+    "url_patterns": [
+      "mail.",
+      "webmail."
+    ],
+    "domain_patterns": [
+      "mail.google.com",
+      "outlook.live.com",
+      "mail.yahoo.com",
+      "mail.163.com",
+      "mail.qq.com",
+      "mail.sina.com",
+      "protonmail.com",
+      "tutanota.com",
+      "zoho.com/mail"
+    ],
+    "path_patterns": [
+      "/mail",
+      "/inbox",
+      "/email"
+    ],
+    "title_patterns": [
+      "邮箱",
+      "邮件",
+      "email",
+      "inbox"
+    ],
+    "priority": 55,
+    "description": "Email and communication services",
+    "specificity": 160
+  },
+  {
+    "name": "finance",
+    "folder_name": "金融理财",
+    "folder_name_en": "Finance & Banking",
+    "url_patterns": [
+      "bank.",
+      "banking.",
+      "invest.",
+      "trade."
+    ],
+    "domain_patterns": [
+      "paypal.com",
+      "stripe.com",
+      "wise.com",
+      "venmo.com",
+      "chase.com",
+      "wellsfargo.com",
+      "bankofamerica.com",
+      "icbc.com.cn",
+      "ccb.com",
+      "boc.cn",
+      "abchina.com",
+      "alipay.com",
+      "pay.weixin.qq.com"
+    ],
+    "path_patterns": [
+      "/banking",
+      "/account",
+      "/finance",
+      "/invest",
+      "/trade"
+    ],
+    "title_patterns": [
+      "银行",
+      "理财",
+      "投资",
+      "支付",
+      "banking",
+      "payment"
+    ],
+    "priority": 50,
+    "description": "Finance and banking services",
+    "specificity": 160
+  },
+  {
+    "name": "ai",
+    "folder_name": "AI工具",
+    "folder_name_en": "AI Tools",
+    "url_patterns": [
+      "ai.",
+      "gpt",
+      "llm",
+      "chat."
+    ],
+    "domain_patterns": [
+      "chat.openai.com",
+      "openai.com",
+      "anthropic.com",
+      "claude.ai",
+      "bard.google.com",
+      "gemini.google.com",
+      "copilot.microsoft.com",
+      "midjourney.com",
+      "stability.ai",
+      "huggingface.co",
+      "perplexity.ai",
+      "poe.com",
+      "character.ai",
+      "deepseek.com",
+      "kimi.moonshot.cn",
+      "coze.com",
+      "v0.dev"
+    ],
+    "path_patterns": [
+      "/chat",
+      "/ai",
+      "/generate"
+    ],
+    "title_patterns": [
+      "chatgpt",
+      "ai助手",
+      "人工智能",
+      "机器学习"
+    ],
+    "priority": 45,
+    "description": "AI and machine learning tools",
+    "specificity": 160
+  },
+  {
+    "name": "design",
+    "folder_name": "设计创意",
+    "folder_name_en": "Design & Creative",
+    "url_patterns": [],
+    "domain_patterns": [
+      "figma.com",
+      "sketch.com",
+      "canva.com",
+      "adobe.com",
+      "dribbble.com",
+      "behance.net",
+      "unsplash.com",
+      "pexels.com",
+      "pixabay.com",
+      "freepik.com",
+      "icons8.com"
+    ],
+    "path_patterns": [
+      "/design",
+      "/creative",
+      "/art",
+      "/photo"
+    ],
+    "title_patterns": [
+      "设计",
+      "创意",
+      "素材",
+      "图片",
+      "design",
+      "creative"
+    ],
+    "priority": 40,
+    "description": "Design and creative tools",
+    "specificity": 160
+  },
+  {
+    "name": "education",
+    "folder_name": "教育学习",
+    "folder_name_en": "Education & Learning",
+    "url_patterns": [
+      "learn.",
+      "course.",
+      "edu.",
+      "study."
+    ],
+    "domain_patterns": [
+      "coursera.org",
+      "udemy.com",
+      "edx.org",
+      "khanacademy.org",
+      "duolingo.com",
+      "codecademy.com",
+      "udacity.com",
+      "mooc.cn",
+      "xuetangx.com",
+      "icourse163.org"
+    ],
+    "path_patterns": [
+      "/course",
+      "/learn",
+      "/tutorial",
+      "/lesson"
+    ],
+    "title_patterns": [
+      "课程",
+      "学习",
+      "教程",
+      "培训",
+      "course",
+      "learn",
+      "tutorial"
+    ],
+    "priority": 35,
+    "description": "Education and learning platforms",
+    "specificity": 160
+  },
+  {
+    "name": "music",
+    "folder_name": "音乐音频",
+    "folder_name_en": "Music & Audio",
+    "url_patterns": [],
+    "domain_patterns": [
+      "spotify.com",
+      "music.apple.com",
+      "soundcloud.com",
+      "music.163.com",
+      "y.qq.com",
+      "kugou.com",
+      "kuwo.cn",
+      "podcasts.apple.com",
+      "podcasts.google.com"
+    ],
+    "path_patterns": [
+      "/music",
+      "/audio",
+      "/podcast",
+      "/playlist"
+    ],
+    "title_patterns": [
+      "音乐",
+      "播客",
+      "music",
+      "podcast",
+      "playlist"
+    ],
+    "priority": 30,
+    "description": "Music and audio platforms",
+    "specificity": 160
+  },
+  {
+    "name": "gaming",
+    "folder_name": "游戏娱乐",
+    "folder_name_en": "Gaming",
+    "url_patterns": [
+      "game.",
+      "games."
+    ],
+    "domain_patterns": [
+      "store.steampowered.com",
+      "epicgames.com",
+      "gog.com",
+      "playstation.com",
+      "xbox.com",
+      "nintendo.com",
+      "itch.io",
+      "roblox.com",
+      "minecraft.net"
+    ],
+    "path_patterns": [
+      "/game",
+      "/games",
+      "/play"
+    ],
+    "title_patterns": [
+      "游戏",
+      "game",
+      "gaming",
+      "play"
+    ],
+    "priority": 25,
+    "description": "Gaming platforms and game-related sites",
+    "specificity": 160
+  },
+  {
+    "name": "forum",
+    "folder_name": "论坛社区",
+    "folder_name_en": "Forums & Communities",
+    "url_patterns": [
+      "forum.",
+      "bbs.",
+      "community.",
+      "forums."
+    ],
+    "domain_patterns": [
+      "reddit.com",
+      "quora.com",
+      "zhihu.com",
+      "tieba.baidu.com",
+      "v2ex.com",
+      "segmentfault.com",
+      "juejin.cn",
+      "forums.mydigitallife.net",
+      "bbs.pcbeta.com"
+    ],
+    "path_patterns": [
+      "/forum",
+      "/community",
+      "/discuss",
+      "/topic"
+    ],
+    "title_patterns": [
+      "论坛",
+      "社区",
+      "讨论",
+      "forum",
+      "community",
+      "discuss"
+    ],
+    "priority": 20,
+    "description": "Forums and online communities",
+    "specificity": 160
+  },
+  {
+    "name": "admin",
+    "folder_name": "管理后台",
+    "folder_name_en": "Admin & Dashboard",
+    "url_patterns": [
+      "admin.",
+      "dashboard.",
+      "console.",
+      "manage.",
+      "panel."
+    ],
+    "domain_patterns": [],
+    "path_patterns": [
+      "/admin",
+      "/dashboard",
+      "/console",
+      "/manage",
+      "/backend",
+      "/cms"
+    ],
+    "title_patterns": [
+      "管理",
+      "后台",
+      "控制台",
+      "admin",
+      "dashboard",
+      "manage"
+    ],
+    "priority": 15,
+    "description": "Admin panels and dashboards",
+    "specificity": 110
+  },
+  {
+    "name": "api",
+    "folder_name": "API服务",
+    "folder_name_en": "API & Services",
+    "url_patterns": [
+      "api.",
+      "gateway.",
+      "service."
+    ],
+    "domain_patterns": [],
+    "path_patterns": [
+      "/api/",
+      "/v1/",
+      "/v2/",
+      "/graphql",
+      "/rest"
+    ],
+    "title_patterns": [
+      "api",
+      "接口",
+      "服务"
+    ],
+    "priority": 10,
+    "description": "API endpoints and web services",
+    "specificity": 110
+  },
+  {
+    "name": "appstore",
+    "folder_name": "应用商店",
+    "folder_name_en": "App Stores",
+    "url_patterns": [],
+    "domain_patterns": [
+      "apps.apple.com",
+      "play.google.com",
+      "apps.microsoft.com",
+      "f-droid.org",
+      "apkpure.com",
+      "apkmirror.com",
+      "apps.kde.org",
+      "flathub.org",
+      "snapcraft.io",
+      "modrinth.com",
+      "curseforge.com",
+      "itch.io",
+      "alternativeto.net",
+      "softpedia.com",
+      "majorgeeks.com",
+      "filehippo.com",
+      "softonic.com",
+      "cnet.com/download"
+    ],
+    "path_patterns": [
+      "/app/",
+      "/apps/",
+      "/store/",
+      "/download/"
+    ],
+    "title_patterns": [
+      "app store",
+      "应用商店",
+      "下载",
+      "software"
+    ],
+    "priority": 55,
+    "description": "App stores and software distribution",
+    "specificity": 160
+  },
+  {
+    "name": "archive",
+    "folder_name": "存档资料",
+    "folder_name_en": "Archives & References",
+    "url_patterns": [],
+    "domain_patterns": [
+      "archive.org",
+      "web.archive.org",
+      "archive.is",
+      "archive.ph",
+      "rentry.co",
+      "rentry.org",
+      "pastebin.com",
+      "paste.ee",
+      "ghostbin.com",
+      "hastebin.com",
+      "dpaste.org",
+      "start.me",
+      "linktr.ee",
+      "notion.site",
+      "coda.io",
+      "airtable.com",
+      "docs.google.com",
+      "sheets.google.com"
+    ],
+    "path_patterns": [
+      "/archive",
+      "/paste",
+      "/doc/",
+      "/document/"
+    ],
+    "title_patterns": [
+      "archive",
+      "存档",
+      "备份",
+      "文档"
+    ],
+    "priority": 45,
+    "description": "Web archives and paste services",
+    "specificity": 160
+  },
+  {
+    "name": "wiki",
+    "folder_name": "百科知识",
+    "folder_name_en": "Wiki & Knowledge",
+    "url_patterns": [
+      "wiki."
+    ],
+    "domain_patterns": [
+      "wikipedia.org",
+      "wikimedia.org",
+      "fandom.com",
+      "wikia.com",
+      "wiki.archlinux.org",
+      "wotaku.wiki",
+      "wiki.gentoo.org",
+      "bulbapedia.bulbagarden.net",
+      "minecraft.wiki"
+    ],
+    "path_patterns": [
+      "/wiki/"
+    ],
+    "title_patterns": [
+      "wiki",
+      "百科",
+      "encyclopedia"
+    ],
+    "priority": 50,
+    "description": "Wikis and knowledge bases",
+    "specificity": 160
+  },
+  {
+    "name": "filehost",
+    "folder_name": "文件托管",
+    "folder_name_en": "File Hosting",
+    "url_patterns": [],
+    "domain_patterns": [
+      "mega.nz",
+      "mediafire.com",
+      "zippyshare.com",
+      "gofile.io",
+      "anonfiles.com",
+      "1fichier.com",
+      "uploaded.net",
+      "drive.google.com",
+      "onedrive.live.com",
+      "dropbox.com",
+      "i.ibb.co",
+      "imgur.com",
+      "imgbb.com",
+      "postimg.cc"
+    ],
+    "path_patterns": [
+      "/file/",
+      "/download/",
+      "/d/"
+    ],
+    "title_patterns": [
+      "download",
+      "下载",
+      "文件"
+    ],
+    "priority": 40,
+    "description": "File hosting and cloud storage",
+    "specificity": 160
+  },
+  {
+    "name": "search",
+    "folder_name": "搜索引擎",
+    "folder_name_en": "Search Engines",
+    "url_patterns": [
+      "search."
+    ],
+    "domain_patterns": [
+      "google.com",
+      "bing.com",
+      "duckduckgo.com",
+      "baidu.com",
+      "yandex.com",
+      "ecosia.org",
+      "startpage.com",
+      "searx.",
+      "cse.google.com"
+    ],
+    "path_patterns": [
+      "/search"
+    ],
+    "title_patterns": [
+      "search",
+      "搜索"
+    ],
+    "priority": 35,
+    "description": "Search engines",
+    "specificity": 160
+  },
+  {
+    "name": "nsfw",
+    "folder_name": "NSFW内容",
+    "folder_name_en": "NSFW Content",
+    "url_patterns": [
+      "porn",
+      "xxx",
+      "adult",
+      "nsfw",
+      "hentai",
+      "sex",
+      "nude",
+      "erotic",
+      "18+"
+    ],
+    "domain_patterns": [
+      "pornhub.com",
+      "xvideos.com",
+      "xnxx.com",
+      "xhamster.com",
+      "redtube.com",
+      "youporn.com",
+      "tube8.com",
+      "spankbang.com",
+      "eporner.com",
+      "tnaflix.com",
+      "drtuber.com",
+      "sunporno.com",
+      "porn.com",
+      "4tube.com",
+      "porntrex.com",
+      "hqporner.com",
+      "javlibrary.com",
+      "javdb.com",
+      "missav.com",
+      "supjav.com",
+      "hanime.tv",
+      "nhentai.net",
+      "e-hentai.org",
+      "exhentai.org",
+      "rule34.xxx",
+      "gelbooru.com",
+      "danbooru.donmai.us",
+      "pixiv.net",
+      "iwara.tv",
+      "kemono.party",
+      "coomer.party",
+      "onlyfans.com",
+      "fansly.com",
+      "patreon.com/nsfw",
+      "f95zone.to",
+      "ulmf.org",
+      "dlsite.com",
+      "e621.net",
+      "kemono.cr",
+      "kemono.su",
+      "baraag.net",
+      "tbib.org"
+    ],
+    "path_patterns": [
+      "/porn",
+      "/adult",
+      "/xxx",
+      "/nsfw",
+      "/hentai",
+      "/video/porn"
+    ],
+    "title_patterns": [
+      "porn",
+      "hentai",
+      "nsfw",
+      "adult",
+      "xxx",
+      "18+",
+      "r18",
+      "r-18"
+    ],
+    "priority": 95,
+    "description": "Adult and NSFW content",
+    "specificity": 160
+  },
+  {
+    "name": "discord",
+    "folder_name": "Discord社群",
+    "folder_name_en": "Discord Communities",
+    "url_patterns": [],
+    "domain_patterns": [
+      "discord.gg",
+      "discord.com/invite",
+      "discordapp.com/invite",
+      "discord.me",
+      "disboard.org",
+      "top.gg",
+      "discordapp.com"
+    ],
+    "path_patterns": [
+      "/invite/"
+    ],
+    "title_patterns": [
+      "discord",
+      "server",
+      "invite"
+    ],
+    "priority": 88,
+    "description": "Discord server invites and communities",
+    "specificity": 160
+  },
+  {
+    "name": "anime",
+    "folder_name": "动漫二次元",
+    "folder_name_en": "Anime & Manga",
+    "url_patterns": [
+      "anime",
+      "manga"
+    ],
+    "domain_patterns": [
+      "myanimelist.net",
+      "anilist.co",
+      "anidb.net",
+      "kitsu.io",
+      "mangadex.org",
+      "mangaupdates.com",
+      "mangakakalot.com",
+      "crunchyroll.com",
+      "funimation.com",
+      "9anime.to",
+      "gogoanime.io",
+      "animixplay.to",
+      "zoro.to",
+      "theindex.moe",
+      "everythingmoe.com",
+      "everythingmoe.org",
+      "wotaku.wiki",
+      "asmr.one",
+      "aidn.jp",
+      "simkl.com",
+      "newgrounds.com",
+      "deviantart.com",
+      "artstation.com"
+    ],
+    "path_patterns": [
+      "/anime/",
+      "/manga/"
+    ],
+    "title_patterns": [
+      "anime",
+      "manga",
+      "动漫",
+      "漫画",
+      "番剧"
+    ],
+    "priority": 72,
+    "description": "Anime and manga resources",
+    "specificity": 160
+  },
+  {
+    "name": "torrents",
+    "folder_name": "下载资源",
+    "folder_name_en": "Downloads & Torrents",
+    "url_patterns": [
+      "torrent",
+      "magnet"
+    ],
+    "domain_patterns": [
+      "1337x.to",
+      "nyaa.si",
+      "rarbg.to",
+      "thepiratebay.org",
+      "rutracker.org",
+      "torrentgalaxy.to",
+      "limetorrents.info",
+      "fitgirl-repacks.site",
+      "dodi-repacks.site",
+      "steamunlocked.net",
+      "igg-games.com",
+      "cs.rin.ru",
+      "androidfilehost.com",
+      "apkmirror.com"
+    ],
+    "path_patterns": [
+      "/torrent",
+      "/download",
+      "/magnet"
+    ],
+    "title_patterns": [
+      "torrent",
+      "download",
+      "magnet",
+      "repack"
+    ],
+    "priority": 28,
+    "description": "Torrent and download sites",
+    "specificity": 160
+  },
+  {
+    "name": "security",
+    "folder_name": "安全隐私",
+    "folder_name_en": "Security & Privacy",
+    "url_patterns": [
+      "vpn",
+      "proxy",
+      "privacy"
+    ],
+    "domain_patterns": [
+      "mullvad.net",
+      "protonvpn.com",
+      "nordvpn.com",
+      "expressvpn.com",
+      "adguard.com",
+      "adguard-dns.io",
+      "rethinkdns.com",
+      "virustotal.com",
+      "malwarebytes.com",
+      "eff.org",
+      "privacytools.io",
+      "privacyguides.org",
+      "proton.me",
+      "grc.com",
+      "haveibeenpwned.com",
+      "objective-see.org"
+    ],
+    "path_patterns": [
+      "/security",
+      "/privacy",
+      "/vpn"
+    ],
+    "title_patterns": [
+      "vpn",
+      "proxy",
+      "privacy",
+      "security",
+      "安全",
+      "隐私"
+    ],
+    "priority": 42,
+    "description": "Security and privacy tools",
+    "specificity": 160
+  },
+  {
+    "name": "linux",
+    "folder_name": "Linux开源",
+    "folder_name_en": "Linux & Open Source",
+    "url_patterns": [],
+    "domain_patterns": [
+      "archlinux.org",
+      "wiki.archlinux.org",
+      "aur.archlinux.org",
+      "ubuntu.com",
+      "debian.org",
+      "fedoraproject.org",
+      "linuxmint.com",
+      "manjaro.org",
+      "opensuse.org",
+      "gnome.org",
+      "kde.org",
+      "apps.kde.org",
+      "flathub.org",
+      "snapcraft.io",
+      "appimage.org",
+      "gnu.org",
+      "fsf.org",
+      "opensource.org",
+      "gitlab.gnome.org",
+      "wiki.gnome.org",
+      "apps.gnome.org",
+      "invent.kde.org",
+      "cdn.kde.org",
+      "krita-artists.org",
+      "0xacab.org"
+    ],
+    "path_patterns": [
+      "/linux",
+      "/gnu"
+    ],
+    "title_patterns": [
+      "linux",
+      "gnu",
+      "开源",
+      "open source"
+    ],
+    "priority": 38,
+    "description": "Linux distributions and open source",
+    "specificity": 160
+  },
+  {
+    "name": "microsoft",
+    "folder_name": "微软服务",
+    "folder_name_en": "Microsoft Services",
+    "url_patterns": [],
+    "domain_patterns": [
+      "microsoft.com",
+      "support.microsoft.com",
+      "answers.microsoft.com",
+      "docs.microsoft.com",
+      "learn.microsoft.com",
+      "office.com",
+      "office365.com",
+      "live.com",
+      "azure.microsoft.com",
+      "visualstudio.com",
+      "windows.com",
+      "xbox.com"
+    ],
+    "path_patterns": [],
+    "title_patterns": [
+      "microsoft",
+      "windows",
+      "office",
+      "azure"
+    ],
+    "priority": 36,
+    "description": "Microsoft products and services",
+    "specificity": 60
+  },
+  {
+    "name": "apple",
+    "folder_name": "苹果服务",
+    "folder_name_en": "Apple Services",
+    "url_patterns": [],
+    "domain_patterns": [
+      "apple.com",
+      "support.apple.com",
+      "developer.apple.com",
+      "icloud.com",
+      "testflight.apple.com",
+      "ios.cfw.guide",
+      "ipsw.me",
+      "appledb.dev"
+    ],
+    "path_patterns": [],
+    "title_patterns": [
+      "apple",
+      "iphone",
+      "ipad",
+      "mac",
+      "ios"
+    ],
+    "priority": 34,
+    "description": "Apple products and services",
+    "specificity": 60
+  },
+  {
+    "name": "google",
+    "folder_name": "谷歌服务",
+    "folder_name_en": "Google Services",
+    "url_patterns": [],
+    "domain_patterns": [
+      "google.com",
+      "sites.google.com",
+      "labs.google",
+      "cloud.google.com",
+      "firebase.google.com",
+      "analytics.google.com",
+      "ads.google.com",
+      "workspace.google.com",
+      "meet.google.com"
+    ],
+    "path_patterns": [],
+    "title_patterns": [
+      "google",
+      "谷歌"
+    ],
+    "priority": 32,
+    "description": "Google products and services",
+    "specificity": 60
+  },
+  {
+    "name": "fediverse",
+    "folder_name": "联邦宇宙",
+    "folder_name_en": "Fediverse & Decentralized",
+    "url_patterns": [
+      "mastodon",
+      "fediverse"
+    ],
+    "domain_patterns": [
+      "mastodon.social",
+      "mastodon.online",
+      "mstdn.social",
+      "misskey.io",
+      "pleroma.social",
+      "lemmy.ml",
+      "pixelfed.social",
+      "peertube.social",
+      "the-federation.info",
+      "fedidb.org",
+      "fediverse.party"
+    ],
+    "path_patterns": [],
+    "title_patterns": [
+      "fediverse",
+      "mastodon",
+      "activitypub"
+    ],
+    "priority": 30,
+    "description": "Fediverse and decentralized social networks",
+    "specificity": 60
+  },
+  {
+    "name": "mobile",
+    "folder_name": "移动开发",
+    "folder_name_en": "Mobile Development",
+    "url_patterns": [],
+    "domain_patterns": [
+      "xdaforums.com",
+      "xda-developers.com",
+      "forum.mobilism.org",
+      "forums.mydigitallife.net",
+      "gbatemp.net",
+      "pdalife.com",
+      "apt.izzysoft.de"
+    ],
+    "path_patterns": [
+      "/forum",
+      "/thread"
+    ],
+    "title_patterns": [
+      "android",
+      "rom",
+      "root",
+      "mod"
+    ],
+    "priority": 26,
+    "description": "Mobile development and modding",
+    "specificity": 160
+  },
+  {
+    "name": "science",
+    "folder_name": "科学研究",
+    "folder_name_en": "Science & Research",
+    "url_patterns": [],
+    "domain_patterns": [
+      "nasa.gov",
+      "arxiv.org",
+      "nature.com",
+      "science.org",
+      "nih.gov",
+      "si.edu",
+      "libretexts.org",
+      "wolframalpha.com",
+      "mathworld.wolfram.com",
+      "loc.gov",
+      "ncatlab.org"
+    ],
+    "path_patterns": [
+      "/research",
+      "/paper",
+      "/article"
+    ],
+    "title_patterns": [
+      "research",
+      "science",
+      "paper",
+      "study"
+    ],
+    "priority": 24,
+    "description": "Science and research resources",
+    "specificity": 160
+  },
+  {
+    "name": "streaming",
+    "folder_name": "直播平台",
+    "folder_name_en": "Streaming & Live",
+    "url_patterns": [
+      "stream",
+      "live"
+    ],
+    "domain_patterns": [
+      "twitch.tv",
+      "kick.com",
+      "youtube.com/live",
+      "rivestream.org",
+      "pomf.tv",
+      "alienflix.net",
+      "pluto.tv",
+      "tubi.tv"
+    ],
+    "path_patterns": [
+      "/live",
+      "/stream"
+    ],
+    "title_patterns": [
+      "live",
+      "stream",
+      "直播"
+    ],
+    "priority": 68,
+    "description": "Live streaming platforms",
+    "specificity": 160
+  },
+  {
+    "name": "extensions",
+    "folder_name": "浏览器扩展",
+    "folder_name_en": "Browser Extensions",
+    "url_patterns": [],
+    "domain_patterns": [
+      "add0n.com",
+      "webextension.org",
+      "mybrowseraddon.com",
+      "userstyles.world",
+      "betterdiscord.app",
+      "draculatheme.com",
+      "sindresorhus.com",
+      "openuserjs.org"
+    ],
+    "path_patterns": [
+      "/extension",
+      "/addon",
+      "/theme"
+    ],
+    "title_patterns": [
+      "extension",
+      "addon",
+      "theme",
+      "扩展",
+      "插件"
+    ],
+    "priority": 22,
+    "description": "Browser extensions and themes",
+    "specificity": 160
+  },
+  {
+    "name": "tools",
+    "folder_name": "在线工具",
+    "folder_name_en": "Online Tools",
+    "url_patterns": [
+      "tool",
+      "converter",
+      "generator"
+    ],
+    "domain_patterns": [
+      "url-decode.com",
+      "caniuse.com",
+      "regex101.com",
+      "jsonformatter.org",
+      "base64decode.org",
+      "time.is",
+      "weather.com",
+      "viewdns.info",
+      "ss64.com",
+      "softwareok.com",
+      "nirsoft.net",
+      "majorgeeks.com",
+      "wolframalpha.com",
+      "toptal.com",
+      "neal.fun",
+      "codepen.io",
+      "builtwith.com",
+      "fontmeme.com",
+      "theuselessweb.com",
+      "pointlesssites.com",
+      "perchance.org",
+      "pudding.cool"
+    ],
+    "path_patterns": [
+      "/tool",
+      "/convert",
+      "/generate",
+      "/tools"
+    ],
+    "title_patterns": [
+      "tool",
+      "converter",
+      "generator",
+      "工具"
+    ],
+    "priority": 18,
+    "description": "Online tools and utilities",
+    "specificity": 160
+  },
+  {
+    "name": "productivity",
+    "folder_name": "效率工具",
+    "folder_name_en": "Productivity",
+    "url_patterns": [],
+    "domain_patterns": [
+      "notion.so",
+      "notion.site",
+      "obsidian.md",
+      "trello.com",
+      "airtable.com",
+      "asana.com",
+      "todoist.com",
+      "evernote.com"
+    ],
+    "path_patterns": [],
+    "title_patterns": [
+      "note",
+      "todo",
+      "task",
+      "笔记",
+      "待办"
+    ],
+    "priority": 16,
+    "description": "Productivity and note-taking tools",
+    "specificity": 60
+  },
+  {
+    "name": "gamecommunity",
+    "folder_name": "游戏社区",
+    "folder_name_en": "Gaming Communities",
+    "url_patterns": [],
+    "domain_patterns": [
+      "steamcommunity.com",
+      "steamdb.info",
+      "steambase.io",
+      "crackwatch.com",
+      "pcgamingwiki.com",
+      "nexusmods.com",
+      "moddb.com",
+      "gamebanana.com",
+      "lichess.org",
+      "chess.com",
+      "emulation.gametechwiki.com",
+      "cs.rin.ru",
+      "store.steampowered.com",
+      "gamejolt.com",
+      "modlist.in",
+      "geode-sdk.org"
+    ],
+    "path_patterns": [
+      "/community",
+      "/mod",
+      "/guide"
+    ],
+    "title_patterns": [
+      "mod",
+      "guide",
+      "wiki",
+      "攻略"
+    ],
+    "priority": 14,
+    "description": "Gaming communities and resources",
+    "specificity": 160
+  },
+  {
+    "name": "imagehost",
+    "folder_name": "图床托管",
+    "folder_name_en": "Image Hosting",
+    "url_patterns": [],
+    "domain_patterns": [
+      "i.ibb.co",
+      "ibb.co",
+      "imgbb.com",
+      "imgur.com",
+      "postimg.cc",
+      "imgbox.com",
+      "flickr.com",
+      "500px.com",
+      "unsplash.com",
+      "pexels.com"
+    ],
+    "path_patterns": [],
+    "title_patterns": [],
+    "priority": 52,
+    "description": "Image hosting services",
+    "specificity": 50
+  },
+  {
+    "name": "directories",
+    "folder_name": "导航目录",
+    "folder_name_en": "Directories & Aggregators",
+    "url_patterns": [],
+    "domain_patterns": [
+      "linktr.ee",
+      "linktree.com",
+      "start.me",
+      "curlie.org",
+      "fmhy.net",
+      "rgshows.me",
+      "alternativeto.net"
+    ],
+    "path_patterns": [],
+    "title_patterns": [
+      "directory",
+      "list",
+      "collection"
+    ],
+    "priority": 48,
+    "description": "Link directories and aggregators",
+    "specificity": 60
+  },
+  {
+    "name": "chinese",
+    "folder_name": "中文平台",
+    "folder_name_en": "Chinese Platforms",
+    "url_patterns": [],
+    "domain_patterns": [
+      "baidu.com",
+      "zhihu.com",
+      "zhuanlan.zhihu.com",
+      "bilibili.com",
+      "weibo.com",
+      "douban.com",
+      "linux.do",
+      "v2ex.com",
+      "juejin.cn"
+    ],
+    "path_patterns": [],
+    "title_patterns": [],
+    "priority": 46,
+    "description": "Chinese language platforms",
+    "specificity": 50
+  },
+  {
+    "name": "creative",
+    "folder_name": "设计素材",
+    "folder_name_en": "Design & Creative",
+    "url_patterns": [],
+    "domain_patterns": [
+      "adobe.com",
+      "icons8.com",
+      "flaticon.com",
+      "fontawesome.com",
+      "fonts.google.com",
+      "krita-artists.org",
+      "blender.org"
+    ],
+    "path_patterns": [
+      "/design",
+      "/icon",
+      "/font"
+    ],
+    "title_patterns": [
+      "design",
+      "icon",
+      "font",
+      "素材"
+    ],
+    "priority": 44,
+    "description": "Design resources and creative tools",
+    "specificity": 160
+  },
+  {
+    "name": "hardware",
+    "folder_name": "硬件技术",
+    "folder_name_en": "Hardware & Tech",
+    "url_patterns": [],
+    "domain_patterns": [
+      "nvidia.com",
+      "amd.com",
+      "intel.com",
+      "techpowerup.com",
+      "tomshardware.com",
+      "anandtech.com",
+      "notebookcheck.net"
+    ],
+    "path_patterns": [],
+    "title_patterns": [
+      "gpu",
+      "cpu",
+      "hardware"
+    ],
+    "priority": 40,
+    "description": "Hardware and technology resources",
+    "specificity": 60
+  },
+  {
+    "name": "hosting",
+    "folder_name": "托管项目",
+    "folder_name_en": "Hosted Projects",
+    "url_patterns": [],
+    "domain_patterns": [
+      "github.io",
+      "vercel.app",
+      "netlify.app",
+      "pages.dev",
+      "neocities.org",
+      "glitch.me",
+      "web.app",
+      "appspot.com",
+      "gitlab.io",
+      "surge.sh",
+      "fly.dev",
+      "railway.app",
+      "render.com",
+      "heroku.com",
+      "replit.com"
+    ],
+    "path_patterns": [],
+    "title_patterns": [],
+    "priority": 8,
+    "description": "Hosted projects and personal sites",
+    "specificity": 50
+  },
+  {
+    "name": "blogs",
+    "folder_name": "博客站点",
+    "folder_name_en": "Blogs & Personal",
+    "url_patterns": [
+      "blog"
+    ],
+    "domain_patterns": [
+      "blogspot.com",
+      "wordpress.com",
+      "medium.com",
+      "substack.com",
+      "ghost.io",
+      "wixsite.com",
+      "carrd.co",
+      "tumblr.com"
+    ],
+    "path_patterns": [
+      "/blog",
+      "/post"
+    ],
+    "title_patterns": [
+      "blog",
+      "博客"
+    ],
+    "priority": 10,
+    "description": "Blogs and personal websites",
+    "specificity": 160
+  },
+  {
+    "name": "devtools",
+    "folder_name": "开发者工具",
+    "folder_name_en": "Developer Tools",
+    "url_patterns": [],
+    "domain_patterns": [
+      "jetbrains.com",
+      "cursor.com",
+      "vscode.dev",
+      "replit.com",
+      "codepen.io",
+      "jsfiddle.net",
+      "codesandbox.io",
+      "stackblitz.com"
+    ],
+    "path_patterns": [],
+    "title_patterns": [
+      "ide",
+      "editor",
+      "编辑器"
+    ],
+    "priority": 56,
+    "description": "Developer tools and IDEs",
+    "specificity": 60
+  },
+  {
+    "name": "devops",
+    "folder_name": "DevOps运维",
+    "folder_name_en": "DevOps & CI/CD",
+    "url_patterns": [
+      "jenkins",
+      "gitlab-ci",
+      "circleci",
+      "travis",
+      "actions"
+    ],
+    "domain_patterns": [
+      "jenkins.io",
+      "circleci.com",
+      "travis-ci.org",
+      "travis-ci.com",
+      "actions.github.com",
+      "gitlab.com/ci",
+      "drone.io",
+      "teamcity.jetbrains.com",
+      "bamboo.atlassian.com",
+      "semaphoreci.com",
+      "buildkite.com",
+      "concourse-ci.org"
+    ],
+    "path_patterns": [
+      "/pipeline",
+      "/ci",
+      "/cd",
+      "/deploy",
+      "/builds"
+    ],
+    "title_patterns": [
+      "ci/cd",
+      "devops",
+      "持续集成",
+      "自动化部署",
+      "pipeline"
+    ],
+    "priority": 76,
+    "description": "DevOps and CI/CD platforms",
+    "specificity": 160
+  },
+  {
+    "name": "database",
+    "folder_name": "数据库服务",
+    "folder_name_en": "Database Services",
+    "url_patterns": [
+      "database",
+      "db",
+      "sql",
+      "nosql"
+    ],
+    "domain_patterns": [
+      "postgresql.org",
+      "mysql.com",
+      "mongodb.com",
+      "redis.io",
+      "supabase.com",
+      "firebase.google.com",
+      "planetscale.com",
+      "cockroachlabs.com",
+      "cassandra.apache.org",
+      "mariadb.org",
+      "sqlite.org",
+      "arangodb.com",
+      "couchdb.apache.org",
+      "neo4j.com",
+      "influxdata.com",
+      "timescale.com"
+    ],
+    "path_patterns": [
+      "/database",
+      "/db",
+      "/sql",
+      "/query"
+    ],
+    "title_patterns": [
+      "database",
+      "数据库",
+      "sql",
+      "nosql",
+      "查询"
+    ],
+    "priority": 74,
+    "description": "Database services and tools",
+    "specificity": 160
+  },
+  {
+    "name": "blockchain",
+    "folder_name": "区块链加密",
+    "folder_name_en": "Blockchain & Crypto",
+    "url_patterns": [
+      "crypto",
+      "blockchain",
+      "nft",
+      "defi",
+      "web3",
+      "bitcoin",
+      "ethereum"
+    ],
+    "domain_patterns": [
+      "ethereum.org",
+      "bitcoin.org",
+      "binance.com",
+      "coinbase.com",
+      "opensea.io",
+      "uniswap.org",
+      "metamask.io",
+      "rarible.com",
+      "crypto.com",
+      "kraken.com",
+      "gemini.com",
+      "coinmarketcap.com",
+      "coingecko.com",
+      "etherscan.io",
+      "blockchain.com"
+    ],
+    "path_patterns": [
+      "/crypto",
+      "/blockchain",
+      "/nft",
+      "/defi",
+      "/wallet"
+    ],
+    "title_patterns": [
+      "加密货币",
+      "区块链",
+      "nft",
+      "defi",
+      "web3",
+      "比特币",
+      "以太坊"
+    ],
+    "priority": 54,
+    "description": "Blockchain and cryptocurrency",
+    "specificity": 160
+  },
+  {
+    "name": "monitoring",
+    "folder_name": "服务器监控",
+    "folder_name_en": "Server Monitoring",
+    "url_patterns": [
+      "monitor",
+      "metrics",
+      "observability",
+      "apm"
+    ],
+    "domain_patterns": [
+      "grafana.com",
+      "prometheus.io",
+      "datadog.com",
+      "newrelic.com",
+      "sentry.io",
+      "uptimerobot.com",
+      "pingdom.com",
+      "statuspage.io",
+      "elastic.co",
+      "splunk.com",
+      "dynatrace.com",
+      "appdynamics.com"
+    ],
+    "path_patterns": [
+      "/monitor",
+      "/metrics",
+      "/dashboard",
+      "/analytics"
+    ],
+    "title_patterns": [
+      "监控",
+      "性能",
+      "metrics",
+      "observability"
+    ],
+    "priority": 58,
+    "description": "Server monitoring and observability",
+    "specificity": 160
+  },
+  {
+    "name": "apitools",
+    "folder_name": "API工具",
+    "folder_name_en": "API Tools",
+    "url_patterns": [
+      "postman",
+      "insomnia",
+      "swagger",
+      "openapi"
+    ],
+    "domain_patterns": [
+      "postman.com",
+      "insomnia.rest",
+      "hoppscotch.io",
+      "swagger.io",
+      "stoplight.io",
+      "apidoc.tools",
+      "readme.com",
+      "apidog.com"
+    ],
+    "path_patterns": [
+      "/api/docs",
+      "/swagger",
+      "/openapi",
+      "/api-docs"
+    ],
+    "title_patterns": [
+      "api测试",
+      "postman",
+      "swagger",
+      "api文档"
+    ],
+    "priority": 62,
+    "description": "API documentation and testing tools",
+    "specificity": 160
+  },
+  {
+    "name": "containers",
+    "folder_name": "容器云原生",
+    "folder_name_en": "Containers & Cloud Native",
+    "url_patterns": [
+      "docker",
+      "kubernetes",
+      "k8s",
+      "container"
+    ],
+    "domain_patterns": [
+      "docker.com",
+      "kubernetes.io",
+      "k8s.io",
+      "helm.sh",
+      "rancher.com",
+      "portainer.io",
+      "containerd.io",
+      "podman.io",
+      "cloud.docker.com",
+      "docker.io"
+    ],
+    "path_patterns": [
+      "/docker",
+      "/kubernetes",
+      "/k8s",
+      "/container"
+    ],
+    "title_patterns": [
+      "容器",
+      "docker",
+      "kubernetes",
+      "k8s",
+      "云原生"
+    ],
+    "priority": 66,
+    "description": "Container and cloud-native technologies",
+    "specificity": 160
+  },
+  {
+    "name": "licensing",
+    "folder_name": "开源许可",
+    "folder_name_en": "Open Source Licensing",
+    "url_patterns": [
+      "license",
+      "licensing",
+      "opensource"
+    ],
+    "domain_patterns": [
+      "choosealicense.com",
+      "opensource.org",
+      "creativecommons.org",
+      "tldrlegal.com",
+      "spdx.org",
+      "gnu.org/licenses"
+    ],
+    "path_patterns": [
+      "/license",
+      "/licensing"
+    ],
+    "title_patterns": [
+      "开源许可",
+      "license",
+      "gpl",
+      "mit",
+      "apache"
+    ],
+    "priority": 33,
+    "description": "Open source licenses and legal",
+    "specificity": 160
+  },
+  {
+    "name": "travel",
+    "folder_name": "旅游出行",
+    "folder_name_en": "Travel & Tourism",
+    "url_patterns": [
+      "travel",
+      "trip",
+      "hotel",
+      "flight",
+      "vacation"
+    ],
+    "domain_patterns": [
+      "booking.com",
+      "airbnb.com",
+      "expedia.com",
+      "tripadvisor.com",
+      "skyscanner.com",
+      "hotels.com",
+      "priceline.com",
+      "kayak.com",
+      "agoda.com",
+      "hostelworld.com",
+      "ctrip.com",
+      "qunar.com",
+      "mafengwo.cn",
+      "qyer.com"
+    ],
+    "path_patterns": [
+      "/travel",
+      "/trip",
+      "/hotel",
+      "/flight",
+      "/vacation"
+    ],
+    "title_patterns": [
+      "旅游",
+      "酒店",
+      "机票",
+      "travel",
+      "hotel",
+      "flight"
+    ],
+    "priority": 41,
+    "description": "Travel and tourism platforms",
+    "specificity": 160
+  },
+  {
+    "name": "food",
+    "folder_name": "外卖美食",
+    "folder_name_en": "Food Delivery",
+    "url_patterns": [
+      "food",
+      "delivery",
+      "restaurant",
+      "menu"
+    ],
+    "domain_patterns": [
+      "doordash.com",
+      "ubereats.com",
+      "grubhub.com",
+      "deliveroo.com",
+      "ele.me",
+      "meituan.com",
+      "dianping.com",
+      "zomato.com",
+      "yelp.com",
+      "opentable.com",
+      "seamless.com"
+    ],
+    "path_patterns": [
+      "/food",
+      "/delivery",
+      "/restaurant",
+      "/menu",
+      "/order"
+    ],
+    "title_patterns": [
+      "外卖",
+      "美食",
+      "restaurant",
+      "food delivery",
+      "订餐"
+    ],
+    "priority": 39,
+    "description": "Food delivery and restaurant services",
+    "specificity": 160
+  },
+  {
+    "name": "maps",
+    "folder_name": "地图导航",
+    "folder_name_en": "Maps & Navigation",
+    "url_patterns": [
+      "maps",
+      "navigation",
+      "directions"
+    ],
+    "domain_patterns": [
+      "maps.google.com",
+      "maps.apple.com",
+      "openstreetmap.org",
+      "waze.com",
+      "here.com",
+      "mapbox.com",
+      "map.baidu.com",
+      "amap.com",
+      "mapy.cz",
+      "yandex.ru/maps"
+    ],
+    "path_patterns": [
+      "/maps",
+      "/navigation",
+      "/directions",
+      "/route"
+    ],
+    "title_patterns": [
+      "地图",
+      "导航",
+      "navigation",
+      "directions",
+      "maps"
+    ],
+    "priority": 53,
+    "description": "Maps and navigation services",
+    "specificity": 160
+  },
+  {
+    "name": "health",
+    "folder_name": "健康医疗",
+    "folder_name_en": "Health & Medical",
+    "url_patterns": [
+      "health",
+      "medical",
+      "medicine",
+      "doctor"
+    ],
+    "domain_patterns": [
+      "webmd.com",
+      "healthline.com",
+      "mayoclinic.org",
+      "nih.gov",
+      "medlineplus.gov",
+      "drugs.com",
+      "rxlist.com",
+      "patient.info",
+      "medicalnewstoday.com",
+      "everydayhealth.com"
+    ],
+    "path_patterns": [
+      "/health",
+      "/medical",
+      "/medicine",
+      "/doctor",
+      "/symptom"
+    ],
+    "title_patterns": [
+      "健康",
+      "医疗",
+      "health",
+      "medical",
+      "医生",
+      "疾病"
+    ],
+    "priority": 47,
+    "description": "Health and medical information",
+    "specificity": 160
+  },
+  {
+    "name": "weather",
+    "folder_name": "天气服务",
+    "folder_name_en": "Weather Services",
+    "url_patterns": [
+      "weather",
+      "forecast",
+      "meteo"
+    ],
+    "domain_patterns": [
+      "weather.com",
+      "accuweather.com",
+      "weather.gov",
+      "windy.com",
+      "weatherunderground.com",
+      "wunderground.com",
+      "meteoblue.com",
+      "weather.yahoo.com",
+      "yr.no"
+    ],
+    "path_patterns": [
+      "/weather",
+      "/forecast"
+    ],
+    "title_patterns": [
+      "天气",
+      "weather",
+      "forecast",
+      "气象"
+    ],
+    "priority": 31,
+    "description": "Weather forecast services",
+    "specificity": 160
+  },
+  {
+    "name": "jobs",
+    "folder_name": "求职招聘",
+    "folder_name_en": "Jobs & Careers",
+    "url_patterns": [
+      "jobs",
+      "career",
+      "hiring",
+      "recruit"
+    ],
+    "domain_patterns": [
+      "linkedin.com/jobs",
+      "indeed.com",
+      "glassdoor.com",
+      "monster.com",
+      "zhipin.com",
+      "lagou.com",
+      "51job.com",
+      "liepin.com",
+      "workable.com",
+      "greenhouse.io",
+      "lever.co"
+    ],
+    "path_patterns": [
+      "/jobs",
+      "/career",
+      "/careers",
+      "/hiring",
+      "/job"
+    ],
+    "title_patterns": [
+      "招聘",
+      "求职",
+      "career",
+      "hiring",
+      "工作"
+    ],
+    "priority": 43,
+    "description": "Job search and career platforms",
+    "specificity": 160
+  },
+  {
+    "name": "podcast",
+    "folder_name": "播客节目",
+    "folder_name_en": "Podcasts",
+    "url_patterns": [
+      "podcast",
+      "podcasts"
+    ],
+    "domain_patterns": [
+      "podcasts.apple.com",
+      "podcasts.google.com",
+      "spotify.com/podcasts",
+      "anchor.fm",
+      "podbean.com",
+      "buzzsprout.com",
+      "transistor.fm",
+      "simplecast.com",
+      "overcast.fm",
+      "pocketcasts.com"
+    ],
+    "path_patterns": [
+      "/podcast",
+      "/podcasts",
+      "/episode",
+      "/show"
+    ],
+    "title_patterns": [
+      "podcast",
+      "播客",
+      "节目",
+      "episode"
+    ],
+    "priority": 37,
+    "description": "Podcast platforms and directories",
+    "specificity": 160
+  },
+  {
+    "name": "ebooks",
+    "folder_name": "电子书阅读",
+    "folder_name_en": "E-books & Reading",
+    "url_patterns": [
+      "ebook",
+      "books",
+      "reading",
+      "library"
+    ],
+    "domain_patterns": [
+      "kindle.amazon.com",
+      "goodreads.com",
+      "zlibrary.to",
+      "z-lib.org",
+      "annas-archive.org",
+      "libgen.is",
+      "libgen.rs",
+      "libgen.st",
+      "archive.org/details/books",
+      "gutenberg.org",
+      "openlibrary.org",
+      "scribd.com",
+      "bookwalker.jp"
+    ],
+    "path_patterns": [
+      "/book",
+      "/books",
+      "/ebook",
+      "/read",
+      "/library"
+    ],
+    "title_patterns": [
+      "电子书",
+      "ebook",
+      "books",
+      "阅读",
+      "reading"
+    ],
+    "priority": 29,
+    "description": "E-book platforms and digital libraries",
+    "specificity": 160
+  },
+  {
+    "name": "comics",
+    "folder_name": "漫画在线",
+    "folder_name_en": "Comics & Webcomics",
+    "url_patterns": [
+      "comic",
+      "webtoon",
+      "webcomic",
+      "manga"
+    ],
+    "domain_patterns": [
+      "webtoons.com",
+      "comixology.com",
+      "readcomiconline.li",
+      "marvel.com",
+      "dccomics.com",
+      "tapas.io",
+      "globalcomix.com",
+      "comic-walker.com",
+      "mangaplus.shueisha.co.jp"
+    ],
+    "path_patterns": [
+      "/comic",
+      "/comics",
+      "/webtoon",
+      "/manga",
+      "/chapter"
+    ],
+    "title_patterns": [
+      "漫画",
+      "comic",
+      "webtoon",
+      "webcomic"
+    ],
+    "priority": 27,
+    "description": "Comics and webcomics platforms",
+    "specificity": 160
+  },
+  {
+    "name": "photography",
+    "folder_name": "摄影图片",
+    "folder_name_en": "Photography",
+    "url_patterns": [
+      "photo",
+      "photography",
+      "photographer"
+    ],
+    "domain_patterns": [
+      "500px.com",
+      "flickr.com",
+      "unsplash.com",
+      "pexels.com",
+      "pixabay.com",
+      "shutterstock.com",
+      "gettyimages.com",
+      "smugmug.com",
+      "photobucket.com",
+      "imageshack.com"
+    ],
+    "path_patterns": [
+      "/photo",
+      "/photos",
+      "/image",
+      "/photography",
+      "/gallery"
+    ],
+    "title_patterns": [
+      "摄影",
+      "photography",
+      "photo",
+      "图片"
+    ],
+    "priority": 23,
+    "description": "Photography and image platforms",
+    "specificity": 160
+  },
+  {
+    "name": "sports",
+    "folder_name": "体育运动",
+    "folder_name_en": "Sports",
+    "url_patterns": [
+      "sport",
+      "sports",
+      "football",
+      "basketball"
+    ],
+    "domain_patterns": [
+      "espn.com",
+      "nba.com",
+      "nfl.com",
+      "fifa.com",
+      "olympics.com",
+      "mlb.com",
+      "nhl.com",
+      "uefa.com",
+      "premierleague.com",
+      "skysports.com",
+      "bleacherreport.com",
+      "sports.yahoo.com",
+      "thescore.com",
+      "livescore.com"
+    ],
+    "path_patterns": [
+      "/sports",
+      "/sport",
+      "/game",
+      "/match",
+      "/scores"
+    ],
+    "title_patterns": [
+      "体育",
+      "sports",
+      "运动",
+      "足球",
+      "篮球"
+    ],
+    "priority": 21,
+    "description": "Sports and athletics",
+    "specificity": 160
+  },
+  {
+    "name": "secondhand",
+    "folder_name": "二手交易",
+    "folder_name_en": "Secondhand & Marketplace",
+    "url_patterns": [
+      "secondhand",
+      "used",
+      "marketplace",
+      "resale"
+    ],
+    "domain_patterns": [
+      "ebay.com",
+      "mercari.com",
+      "poshmark.com",
+      "depop.com",
+      "xianyu.taobao.com",
+      "zhuanzhuan.com",
+      "craigslist.org",
+      "offerup.com",
+      "letgo.com",
+      "facebook.com/marketplace"
+    ],
+    "path_patterns": [
+      "/marketplace",
+      "/sell",
+      "/buy",
+      "/listing"
+    ],
+    "title_patterns": [
+      "二手",
+      "闲置",
+      "secondhand",
+      "marketplace",
+      "转卖"
+    ],
+    "priority": 19,
+    "description": "Secondhand and marketplace platforms",
+    "specificity": 160
+  },
+  {
+    "name": "deals",
+    "folder_name": "团购优惠",
+    "folder_name_en": "Deals & Coupons",
+    "url_patterns": [
+      "deal",
+      "deals",
+      "coupon",
+      "discount",
+      "promo"
+    ],
+    "domain_patterns": [
+      "groupon.com",
+      "slickdeals.net",
+      "dealnews.com",
+      "smzdm.com",
+      "retailmenot.com",
+      "coupons.com",
+      "honey.com",
+      "rakuten.com",
+      "fatwallet.com",
+      "bensbargains.com",
+      "dealsplus.com"
+    ],
+    "path_patterns": [
+      "/deal",
+      "/deals",
+      "/coupon",
+      "/discount",
+      "/promo"
+    ],
+    "title_patterns": [
+      "优惠",
+      "折扣",
+      "deals",
+      "coupon",
+      "促销",
+      "团购"
+    ],
+    "priority": 17,
+    "description": "Deals and coupon platforms",
+    "specificity": 160
+  },
+  {
+    "name": "pricetracking",
+    "folder_name": "价格比较",
+    "folder_name_en": "Price Tracking",
+    "url_patterns": [
+      "price",
+      "compare",
+      "tracking",
+      "comparison"
+    ],
+    "domain_patterns": [
+      "camelcamelcamel.com",
+      "keepa.com",
+      "pricespy.com",
+      "pricegrabber.com",
+      "shopzilla.com",
+      "nextag.com",
+      "idealo.de",
+      "geizhals.de"
+    ],
+    "path_patterns": [
+      "/price",
+      "/compare",
+      "/tracking",
+      "/history"
+    ],
+    "title_patterns": [
+      "价格",
+      "比价",
+      "price tracking",
+      "comparison"
+    ],
+    "priority": 13,
+    "description": "Price comparison and tracking",
+    "specificity": 160
+  },
+  {
+    "name": "shorturl",
+    "folder_name": "短链接服务",
+    "folder_name_en": "URL Shorteners",
+    "url_patterns": [
+      "shorten",
+      "short",
+      "tiny"
+    ],
+    "domain_patterns": [
+      "bit.ly",
+      "tinyurl.com",
+      "t.co",
+      "goo.gl",
+      "shorturl.at",
+      "ow.ly",
+      "is.gd",
+      "buff.ly",
+      "adf.ly",
+      "bitly.com",
+      "cutt.ly",
+      "rebrandly.com",
+      "soo.gd"
+    ],
+    "path_patterns": [],
+    "title_patterns": [
+      "短链接",
+      "short url",
+      "缩短"
+    ],
+    "priority": 12,
+    "description": "URL shortening services",
+    "specificity": 60
+  },
+  {
+    "name": "localhost",
+    "folder_name": "本地开发",
+    "folder_name_en": "Local Development",
+    "url_patterns": [
+      "localhost",
+      "127.0.0.1",
+      "0.0.0.0",
+      "192.168.",
+      ":3000",
+      ":8080",
+      ":5000",
+      ":4200"
+    ],
+    "domain_patterns": [
+      "localhost",
+      "127.0.0.1",
+      "0.0.0.0"
+    ],
+    "path_patterns": [],
+    "title_patterns": [
+      "本地",
+      "local",
+      "dev",
+      "development"
+    ],
+    "priority": 11,
+    "description": "Local development servers",
+    "specificity": 60
+  },
+  {
+    "name": "translation",
+    "folder_name": "翻译服务",
+    "folder_name_en": "Translation Services",
+    "url_patterns": [
+      "translate",
+      "translation",
+      "translator"
+    ],
+    "domain_patterns": [
+      "translate.google.com",
+      "deepl.com",
+      "bing.com/translator",
+      "reverso.net",
+      "linguee.com",
+      "youdao.com",
+      "fanyi.baidu.com",
+      "translate.yandex.com",
+      "papago.naver.com"
+    ],
+    "path_patterns": [
+      "/translate",
+      "/translation",
+      "/translator"
+    ],
+    "title_patterns": [
+      "翻译",
+      "translate",
+      "translation",
+      "翻译器"
+    ],
+    "priority": 49,
+    "description": "Translation and language services",
+    "specificity": 160
+  },
+  {
+    "name": "fonts",
+    "folder_name": "字体资源",
+    "folder_name_en": "Fonts & Typography",
+    "url_patterns": [
+      "font",
+      "fonts",
+      "typeface",
+      "typography"
+    ],
+    "domain_patterns": [
+      "fonts.google.com",
+      "fontsquirrel.com",
+      "dafont.com",
+      "fontspace.com",
+      "1001fonts.com",
+      "abstractfonts.com",
+      "fontlibrary.org",
+      "myfonts.com",
+      "typography.com",
+      "fonts.adobe.com"
+    ],
+    "path_patterns": [
+      "/font",
+      "/fonts",
+      "/typeface"
+    ],
+    "title_patterns": [
+      "字体",
+      "font",
+      "typography",
+      "typeface"
+    ],
+    "priority": 25,
+    "description": "Font and typography resources",
+    "specificity": 160
+  },
+  {
+    "name": "japanese_shopping",
+    "folder_name": "日本购物",
+    "folder_name_en": "Japanese Shopping",
+    "url_patterns": [
+      "rakuten",
+      "amazon.co.jp",
+      ".co.jp"
+    ],
+    "domain_patterns": [
+      "rakuten.co.jp",
+      "amazon.co.jp",
+      "shopping.yahoo.co.jp",
+      "mercari.com",
+      "suruga-ya.jp",
+      "bookoff.co.jp",
+      "yodobashi.com",
+      "biccamera.com",
+      "kakaku.com"
+    ],
+    "path_patterns": [
+      "/shop",
+      "/cart",
+      "/product"
+    ],
+    "title_patterns": [
+      "楽天",
+      "購入",
+      "ショッピング"
+    ],
+    "priority": 53,
+    "description": "Japanese e-commerce and shopping sites",
+    "specificity": 160
+  },
+  {
+    "name": "japanese_news",
+    "folder_name": "日本新闻",
+    "folder_name_en": "Japanese News",
+    "url_patterns": [
+      "asahi",
+      "yomiuri",
+      "mainichi",
+      "nikkei"
+    ],
+    "domain_patterns": [
+      "asahi.com",
+      "yomiuri.co.jp",
+      "mainichi.jp",
+      "nikkei.com",
+      "sankei.com",
+      "jiji.com",
+      "kyodo.co.jp",
+      "nhk.or.jp",
+      "47news.jp",
+      "itmedia.co.jp"
+    ],
+    "path_patterns": [
+      "/news",
+      "/article"
+    ],
+    "title_patterns": [
+      "ニュース",
+      "新聞",
+      "記事"
+    ],
+    "priority": 52,
+    "description": "Japanese news and media sites",
+    "specificity": 160
+  },
+  {
+    "name": "japanese_entertainment",
+    "folder_name": "日本娱乐",
+    "folder_name_en": "Japanese Entertainment",
+    "url_patterns": [
+      "niconico",
+      "abema",
+      "tver"
+    ],
+    "domain_patterns": [
+      "nicovideo.jp",
+      "abema.tv",
+      "tver.jp",
+      "gyao.yahoo.co.jp",
+      "u-next.jp",
+      "hulu.jp",
+      "netflix.co.jp",
+      "amazon.co.jp/prime",
+      "dazn.com"
+    ],
+    "path_patterns": [
+      "/watch",
+      "/video",
+      "/anime"
+    ],
+    "title_patterns": [
+      "ニコニコ",
+      "動画",
+      "アニメ",
+      "番組"
+    ],
+    "priority": 51,
+    "description": "Japanese video streaming and entertainment",
+    "specificity": 160
+  },
+  {
+    "name": "japanese_social",
+    "folder_name": "日本社交",
+    "folder_name_en": "Japanese Social",
+    "url_patterns": [
+      "line",
+      "mixi",
+      "twitter.com/ja"
+    ],
+    "domain_patterns": [
+      "line.me",
+      "mixi.jp",
+      "ameba.jp",
+      "fc2.com",
+      "hatena.ne.jp",
+      "note.com",
+      "livedoor.blog"
+    ],
+    "path_patterns": [
+      "/profile",
+      "/user",
+      "/blog"
+    ],
+    "title_patterns": [
+      "友達",
+      "メッセージ",
+      "ブログ"
+    ],
+    "priority": 50,
+    "description": "Japanese social media platforms",
+    "specificity": 160
+  },
+  {
+    "name": "japanese_tech",
+    "folder_name": "日本科技",
+    "folder_name_en": "Japanese Tech",
+    "url_patterns": [
+      "qiita",
+      "zenn",
+      "teratail"
+    ],
+    "domain_patterns": [
+      "qiita.com",
+      "zenn.dev",
+      "teratail.com",
+      "atcoder.jp",
+      "codepen.io",
+      "github.com",
+      "stackoverflow.com"
+    ],
+    "path_patterns": [
+      "/tech",
+      "/dev",
+      "/code"
+    ],
+    "title_patterns": [
+      "技術",
+      "プログラミング",
+      "開発"
+    ],
+    "priority": 49,
+    "description": "Japanese tech and developer communities",
+    "specificity": 160
+  },
+  {
+    "name": "japanese_gaming",
+    "folder_name": "日本游戏",
+    "folder_name_en": "Japanese Gaming",
+    "url_patterns": [
+      "dmm",
+      "gree",
+      "mobage"
+    ],
+    "domain_patterns": [
+      "dmm.co.jp",
+      "dmm.com",
+      "gree.jp",
+      "mobage.jp",
+      "4gamer.net",
+      "famitsu.com",
+      "dengeki.com",
+      "nintendo.co.jp",
+      "playstation.com/ja-jp"
+    ],
+    "path_patterns": [
+      "/game",
+      "/play"
+    ],
+    "title_patterns": [
+      "ゲーム",
+      "プレイ",
+      "攻略"
+    ],
+    "priority": 48,
+    "description": "Japanese gaming platforms and sites",
+    "specificity": 160
+  },
+  {
+    "name": "japanese_manga",
+    "folder_name": "日本漫画",
+    "folder_name_en": "Japanese Manga",
+    "url_patterns": [
+      "pixiv",
+      "booth",
+      "fanbox"
+    ],
+    "domain_patterns": [
+      "pixiv.net",
+      "booth.pm",
+      "fanbox.cc",
+      "seiga.nicovideo.jp",
+      "comic.pixiv.net",
+      "shonenjump.com",
+      "comico.jp",
+      "piccoma.com"
+    ],
+    "path_patterns": [
+      "/manga",
+      "/comic",
+      "/novel"
+    ],
+    "title_patterns": [
+      "漫画",
+      "イラスト",
+      "小説"
+    ],
+    "priority": 47,
+    "description": "Japanese manga and illustration sites",
+    "specificity": 160
+  },
+  {
+    "name": "japanese_music",
+    "folder_name": "日本音乐",
+    "folder_name_en": "Japanese Music",
+    "url_patterns": [
+      "spotify.com/ja",
+      "apple.com/jp/music"
+    ],
+    "domain_patterns": [
+      "music.apple.com",
+      "spotify.com",
+      "youtube.com/music",
+      "uta-net.com",
+      "joysound.com",
+      "recochoku.jp",
+      "mora.jp",
+      "ototoy.jp"
+    ],
+    "path_patterns": [
+      "/music",
+      "/song",
+      "/artist"
+    ],
+    "title_patterns": [
+      "音楽",
+      "歌詞",
+      "アーティスト"
+    ],
+    "priority": 46,
+    "description": "Japanese music streaming and lyrics",
+    "specificity": 160
+  },
+  {
+    "name": "japanese_tools",
+    "folder_name": "日本工具",
+    "folder_name_en": "Japanese Tools",
+    "url_patterns": [
+      "yahoo.co.jp",
+      "cookpad",
+      "tabelog"
+    ],
+    "domain_patterns": [
+      "yahoo.co.jp",
+      "cookpad.com",
+      "tabelog.com",
+      "gurunavi.com",
+      "hotpepper.jp",
+      "jalan.net",
+      "rakuten-travelco.jp",
+      "ekitan.com",
+      "jorudan.co.jp"
+    ],
+    "path_patterns": [
+      "/search",
+      "/map",
+      "/tool"
+    ],
+    "title_patterns": [
+      "検索",
+      "レシピ",
+      "地図"
+    ],
+    "priority": 45,
+    "description": "Japanese utility and service sites",
+    "specificity": 160
+  },
+  {
+    "name": "japanese_education",
+    "folder_name": "日本教育",
+    "folder_name_en": "Japanese Education",
+    "url_patterns": [
+      "studyplus",
+      "benesse"
+    ],
+    "domain_patterns": [
+      "studyplus.jp",
+      "benesse.jp",
+      "smartstudy.jp",
+      "english-speaking.jp",
+      "weblio.jp",
+      "jisho.org",
+      "tangorin.com",
+      "takoboto.jp"
+    ],
+    "path_patterns": [
+      "/study",
+      "/learn",
+      "/course"
+    ],
+    "title_patterns": [
+      "勉強",
+      "学習",
+      "教育"
+    ],
+    "priority": 44,
+    "description": "Japanese education and learning platforms",
+    "specificity": 160
+  },
+  {
+    "name": "japanese_secondhand",
+    "folder_name": "日本二手",
+    "folder_name_en": "Japanese Secondhand",
+    "url_patterns": [
+      "mercari",
+      "yahoo.auction"
+    ],
+    "domain_patterns": [
+      "mercari.com",
+      "auctions.yahoo.co.jp",
+      "rakuma.rakuten.co.jp",
+      "jimoty.jp",
+      "aucfan.com",
+      "bookoff.co.jp",
+      "hardoff.co.jp",
+      "treasure-f.com"
+    ],
+    "path_patterns": [
+      "/auction",
+      "/sell",
+      "/buy"
+    ],
+    "title_patterns": [
+      "中古",
+      "オークション",
+      "フリマ"
+    ],
+    "priority": 43,
+    "description": "Japanese secondhand and auction sites",
+    "specificity": 160
+  },
+  {
+    "name": "japanese_travel",
+    "folder_name": "日本旅游",
+    "folder_name_en": "Japanese Travel",
+    "url_patterns": [
+      "jalan",
+      "rakuten.travel",
+      "booking.com/ja"
+    ],
+    "domain_patterns": [
+      "jalan.net",
+      "travel.rakuten.co.jp",
+      "booking.com",
+      "agoda.com",
+      "じゃらん",
+      "一休.com",
+      "expedia.co.jp",
+      "tripadvisor.jp",
+      "ana.co.jp",
+      "jal.co.jp"
+    ],
+    "path_patterns": [
+      "/hotel",
+      "/travel",
+      "/flight"
+    ],
+    "title_patterns": [
+      "旅行",
+      "ホテル",
+      "予約"
+    ],
+    "priority": 42,
+    "description": "Japanese travel and booking sites",
+    "specificity": 160
+  },
+  {
+    "name": "japanese_finance",
+    "folder_name": "日本金融",
+    "folder_name_en": "Japanese Finance",
+    "url_patterns": [
+      "rakuten-sec",
+      "sbi",
+      "moneyforward"
+    ],
+    "domain_patterns": [
+      "rakuten-sec.co.jp",
+      "sbisec.co.jp",
+      "moneyforward.com",
+      "mufg.jp",
+      "smbc.co.jp",
+      "mizuho-fg.co.jp",
+      "japanpost.jp",
+      "paypay.ne.jp",
+      "line-pay.com"
+    ],
+    "path_patterns": [
+      "/bank",
+      "/pay",
+      "/finance"
+    ],
+    "title_patterns": [
+      "金融",
+      "銀行",
+      "支払い"
+    ],
+    "priority": 41,
+    "description": "Japanese banking and finance services",
+    "specificity": 160
+  },
+  {
+    "name": "japanese_jobs",
+    "folder_name": "日本求职",
+    "folder_name_en": "Japanese Jobs",
+    "url_patterns": [
+      "rikunabi",
+      "mynavi",
+      "doda"
+    ],
+    "domain_patterns": [
+      "rikunabi.com",
+      "mynavi.jp",
+      "doda.jp",
+      "en-japan.com",
+      "bizreach.jp",
+      "wantedly.com",
+      "green-japan.com",
+      "indeed.com/jp"
+    ],
+    "path_patterns": [
+      "/job",
+      "/career",
+      "/recruit"
+    ],
+    "title_patterns": [
+      "求人",
+      "転職",
+      "採用"
+    ],
+    "priority": 40,
+    "description": "Japanese job hunting and recruitment",
+    "specificity": 160
+  },
+  {
+    "name": "japanese_health",
+    "folder_name": "日本健康",
+    "folder_name_en": "Japanese Health",
+    "url_patterns": [
+      "medicalnote",
+      "caloo"
+    ],
+    "domain_patterns": [
+      "medicalnote.jp",
+      "caloo.jp",
+      "epark.jp",
+      "qlife.jp",
+      "doctor-navi.com",
+      "medley.life",
+      "minnakenko.jp",
+      "healthcare.omron.co.jp"
+    ],
+    "path_patterns": [
+      "/health",
+      "/clinic",
+      "/medical"
+    ],
+    "title_patterns": [
+      "健康",
+      "病院",
+      "医療"
+    ],
+    "priority": 39,
+    "description": "Japanese healthcare and medical sites",
+    "specificity": 160
+  },
+  {
+    "name": "japanese_general",
+    "folder_name": "日本综合",
+    "folder_name_en": "Japanese General",
+    "url_patterns": [
+      ".co.jp",
+      ".jp"
+    ],
+    "domain_patterns": [
+      "fc2.com",
+      "livedoor.com",
+      "goo.ne.jp",
+      "excite.co.jp",
+      "biglobe.ne.jp",
+      "nifty.com"
+    ],
+    "path_patterns": [],
+    "title_patterns": [],
+    "priority": 38,
+    "description": "General Japanese websites and services",
+    "specificity": 50
+  },
+  {
+    "name": "korean",
+    "folder_name": "韩国服务",
+    "folder_name_en": "Korean Services",
+    "url_patterns": [
+      ".co.kr",
+      "naver",
+      "kakao"
+    ],
+    "domain_patterns": [
+      "naver.com",
+      "kakao.com",
+      "daum.net",
+      "coupang.com",
+      "11st.co.kr",
+      "gmarket.co.kr",
+      "auction.co.kr",
+      "nate.com",
+      "zum.com"
+    ],
+    "path_patterns": [],
+    "title_patterns": [],
+    "priority": 51,
+    "description": "Korean platforms and services",
+    "specificity": 50
+  },
+  {
+    "name": "vpn",
+    "folder_name": "VPN工具",
+    "folder_name_en": "VPN & Proxy Tools",
+    "url_patterns": [
+      "v2ray",
+      "clash",
+      "shadowsocks",
+      "trojan",
+      "xray",
+      "sing-box"
+    ],
+    "domain_patterns": [
+      "v2ray.com",
+      "v2fly.org",
+      "clash.dev",
+      "clashverge.dev",
+      "shadowsocks.org",
+      "trojan-gfw.github.io",
+      "xtls.github.io",
+      "sing-box.sagernet.org",
+      "wireguard.com",
+      "openvpn.net",
+      "nordvpn.com",
+      "expressvpn.com",
+      "surfshark.com",
+      "protonvpn.com",
+      "mullvad.net",
+      "privateinternetaccess.com"
+    ],
+    "path_patterns": [],
+    "title_patterns": [
+      "vpn",
+      "proxy",
+      "翻墙",
+      "科学上网",
+      "机场"
+    ],
+    "priority": 75,
+    "description": "VPN and proxy tools",
+    "specificity": 60
+  },
+  {
+    "name": "crypto",
+    "folder_name": "加密货币与Web3",
+    "folder_name_en": "Crypto & Web3",
+    "url_patterns": [
+      "crypto",
+      "web3",
+      "nft",
+      "blockchain"
+    ],
+    "domain_patterns": [
+      "coinbase.com",
+      "binance.com",
+      "etherscan.io",
+      "opensea.io",
+      "metamask.io",
+      "coinmarketcap.com",
+      "kraken.com"
+    ],
+    "path_patterns": [],
+    "title_patterns": [
+      "crypto",
+      "nft",
+      "区块链",
+      "比特币",
+      "以太坊",
+      "web3"
+    ],
+    "priority": 48,
+    "description": "Cryptocurrency, NFTs, and Web3 resources",
+    "specificity": 60
+  },
+  {
+    "name": "travel",
+    "folder_name": "旅行机酒",
+    "folder_name_en": "Travel & Booking",
+    "url_patterns": [
+      "flight",
+      "hotel",
+      "booking"
+    ],
+    "domain_patterns": [
+      "booking.com",
+      "agoda.com",
+      "airbnb.com",
+      "trip.com",
+      "expedia.com",
+      "skyscanner.net",
+      "kayak.com",
+      "ctrip.com",
+      "qunar.com",
+      "fliggy.com"
+    ],
+    "path_patterns": [
+      "/hotel",
+      "/flight",
+      "/travel"
+    ],
+    "title_patterns": [
+      "旅行",
+      "旅游",
+      "酒店",
+      "机票",
+      "travel",
+      "flight",
+      "hotel"
+    ],
+    "priority": 65,
+    "description": "Travel, flights, and hotel bookings",
+    "specificity": 160
+  },
+  {
+    "name": "health",
+    "folder_name": "医疗健康",
+    "folder_name_en": "Health & Fitness",
+    "url_patterns": [
+      "health",
+      "fitness",
+      "medical"
+    ],
+    "domain_patterns": [
+      "webmd.com",
+      "mayoclinic.org",
+      "nih.gov",
+      "myfitnesspal.com",
+      "keep.com",
+      "haodf.com",
+      "dxy.cn",
+      "111.com.cn"
+    ],
+    "path_patterns": [],
+    "title_patterns": [
+      "health",
+      "medical",
+      "健康",
+      "医疗",
+      "健身",
+      "寻医问药"
+    ],
+    "priority": 58,
+    "description": "Healthcare, medicine, and fitness",
+    "specificity": 60
+  },
+  {
+    "name": "real_estate",
+    "folder_name": "房产交易",
+    "folder_name_en": "Real Estate",
+    "url_patterns": [
+      "real-estate",
+      "property",
+      "housing"
+    ],
+    "domain_patterns": [
+      "zillow.com",
+      "realtor.com",
+      "lianjia.com",
+      "ke.com",
+      "anjuke.com",
+      "fang.com",
+      "redfin.com",
+      "rightmove.co.uk"
+    ],
+    "path_patterns": [],
+    "title_patterns": [
+      "房产",
+      "二手房",
+      "租房",
+      "新房",
+      "real estate",
+      "property"
+    ],
+    "priority": 53,
+    "description": "Real estate and property listings",
+    "specificity": 60
+  },
+  {
+    "name": "reading",
+    "folder_name": "阅读与文学",
+    "folder_name_en": "Reading & Literature",
+    "url_patterns": [
+      "novel",
+      "reading",
+      "book"
+    ],
+    "domain_patterns": [
+      "goodreads.com",
+      "wattpad.com",
+      "qidian.com",
+      "jjwxc.net",
+      "zongheng.com",
+      "weread.qq.com",
+      "douban.com/book",
+      "fanfiction.net",
+      "archiveofourown.org"
+    ],
+    "path_patterns": [
+      "/book",
+      "/novel",
+      "/read"
+    ],
+    "title_patterns": [
+      "小说",
+      "阅读",
+      "文学",
+      "图书",
+      "novel",
+      "book"
+    ],
+    "priority": 38,
+    "description": "Reading, novels, and literature platforms",
+    "specificity": 160
+  },
+  {
+    "name": "jobs",
+    "folder_name": "职场招聘",
+    "folder_name_en": "Jobs & Career",
+    "url_patterns": [
+      "job",
+      "career",
+      "hiring"
+    ],
+    "domain_patterns": [
+      "indeed.com",
+      "glassdoor.com",
+      "zhipin.com",
+      "liepin.com",
+      "51job.com",
+      "lagou.com",
+      "zhaopin.com",
+      "monster.com",
+      "levels.fyi"
+    ],
+    "path_patterns": [
+      "/jobs",
+      "/career"
+    ],
+    "title_patterns": [
+      "job",
+      "招聘",
+      "求职",
+      "面试",
+      "职场"
+    ],
+    "priority": 68,
+    "description": "Job hunting and professional networks",
+    "specificity": 160
+  },
+  {
+    "name": "gov",
+    "folder_name": "政府服务",
+    "folder_name_en": "Government & Public Services",
+    "url_patterns": [
+      ".gov"
+    ],
+    "domain_patterns": [
+      "gov.cn",
+      "europa.eu",
+      "usa.gov",
+      "gov.uk",
+      "gov.au",
+      "canada.ca",
+      "12306.cn",
+      "tax.gov.cn"
+    ],
+    "path_patterns": [],
+    "title_patterns": [
+      "政府",
+      "政务",
+      "税务",
+      "government",
+      "public service"
+    ],
+    "priority": 72,
+    "description": "Government portals and public services",
+    "specificity": 60
+  },
+  {
+    "name": "podcast",
+    "folder_name": "播客电台",
+    "folder_name_en": "Podcast & Radio",
+    "url_patterns": [
+      "podcast",
+      "radio",
+      "fm"
+    ],
+    "domain_patterns": [
+      "overcast.fm",
+      "pocketcasts.com",
+      "stitcher.com",
+      "ximalaya.com",
+      "qingting.fm"
+    ],
+    "path_patterns": [
+      "/podcast",
+      "/listen"
+    ],
+    "title_patterns": [
+      "播客",
+      "电台",
+      "podcast",
+      "radio"
+    ],
+    "priority": 32,
+    "description": "Podcasts, internet radio, and audio shows",
+    "specificity": 160
+  },
+  {
+    "name": "legal",
+    "folder_name": "法律产权",
+    "folder_name_en": "Legal & Copyright",
+    "url_patterns": [
+      "law",
+      "legal",
+      "copyright",
+      "patent"
+    ],
+    "domain_patterns": [
+      "law.com",
+      "findlaw.com",
+      "uspto.gov",
+      "court.gov.cn",
+      "pkulaw.com"
+    ],
+    "path_patterns": [],
+    "title_patterns": [
+      "法律",
+      "法规",
+      "法院",
+      "专利",
+      "版权",
+      "legal",
+      "law"
+    ],
+    "priority": 42,
+    "description": "Legal information, courts, and copyright resources",
+    "specificity": 60
+  }
+]

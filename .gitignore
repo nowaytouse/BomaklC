@@ -1,0 +1,41 @@
+# Rust
+/target/
+/Bookmark Cleaner.app/
+**/*.rs.bk
+rustc-ice-*.txt
+*.pdb
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Backup files
+*.backup
+*.bak
+
+# Logs
+*.log
+test-output/
+
+# Local health runs, databases, and agent experiments
+bookmark-health-run/
+bookmark-run/
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+.agy/
+.serena/
+htest/
+append_tests.py
+src/bin/quick_complete.rs
+major_sites.json
+.agents
+
+/src/bin/hack-browser-data
