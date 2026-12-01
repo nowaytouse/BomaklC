@@ -43,7 +43,7 @@ impl BookmarkCollector {
     }
 
     #[cfg(test)]
-    fn discover_installations_from_home(
+    pub(crate) fn discover_installations_from_home(
         home: Option<PathBuf>,
     ) -> Result<(Vec<BrowserInstallation>, Vec<serde_json::Value>)> {
         Self::discover_installations_from_home_cancellable(
@@ -52,14 +52,8 @@ impl BookmarkCollector {
         )
     }
 
-    fn discover_installations_from_home_cancellable(
-        home: Option<PathBuf>,
-        cancellation: &super::cancellation::Cancellation,
-    ) -> Result<(Vec<BrowserInstallation>, Vec<serde_json::Value>)> {
-        cancellation.check()?;
-        let home = home.context("HOME is required for full browser profile discovery")?;
-
-        let candidates = vec![
+    pub(crate) fn known_installations(home: &Path) -> Vec<BrowserInstallation> {
+        vec![
             (
                 "Google Chrome",
                 BrowserKind::Chromium("Chrome".into()),
@@ -194,29 +188,48 @@ impl BookmarkCollector {
                     "Library/Containers/com.apple.SafariTechnologyPreview/Data/Library/Safari/Bookmarks.plist",
                 ),
             ),
-        ];
+        ].into_iter().map(|(name, kind, channel, root_path)| BrowserInstallation { name: name.into(), kind, channel, root_path }).collect()
+    }
+
+    fn discover_installations_from_home_cancellable(
+        home: Option<PathBuf>,
+        cancellation: &super::cancellation::Cancellation,
+    ) -> Result<(Vec<BrowserInstallation>, Vec<serde_json::Value>)> {
+        cancellation.check()?;
+        let home = home.context("HOME is required for full browser profile discovery")?;
 
         let mut discovered = Vec::new();
         let mut issues = Vec::new();
-        for (name, kind, channel, path) in candidates {
+        for candidate in Self::known_installations(&home) {
             cancellation.check()?;
-            match path.try_exists() {
-                Ok(true) => discovered.push(BrowserInstallation {
-                    name: name.to_string(),
-                    kind,
-                    channel,
-                    root_path: path,
-                }),
+            match candidate.root_path.try_exists() {
+                Ok(true) => discovered.push(candidate),
                 Ok(false) => {}
-                Err(error) => issues.push(Self::discovery_issue(&path, Some(name), &error.into())),
+                Err(error) => issues.push(Self::discovery_issue(
+                    &candidate.root_path,
+                    Some(&candidate.name),
+                    &error.into(),
+                )),
             }
         }
 
         // Pick up Chromium/Gecko forks not present in the static name list. Search only
         // application-support roots and one vendor nesting level to keep discovery bounded.
         let app_support = home.join("Library/Application Support");
-        let entries = fs::read_dir(&app_support)
-            .with_context(|| format!("Cannot read Application Support at {app_support:?}"))?;
+        let entries = match fs::read_dir(&app_support) {
+            Ok(entries) => entries,
+            Err(error) if !discovered.is_empty() => {
+                issues.push(Self::discovery_issue(&app_support, None, &error.into()));
+                Self::deduplicate_installations(&mut discovered);
+                discovered.sort_by(|left, right| left.name.cmp(&right.name));
+                cancellation.check()?;
+                return Ok((discovered, issues));
+            }
+            Err(error) => {
+                return Err(error)
+                    .with_context(|| format!("Cannot read Application Support at {app_support:?}"))
+            }
+        };
         for entry in entries {
             cancellation.check()?;
             let entry = match entry {
@@ -291,7 +304,7 @@ impl BookmarkCollector {
         Ok((discovered, issues))
     }
 
-    fn browser_at_root(path: &Path) -> Result<Option<BrowserInstallation>> {
+    pub(crate) fn browser_at_root(path: &Path) -> Result<Option<BrowserInstallation>> {
         let name = path
             .file_name()
             .unwrap_or_default()
@@ -312,7 +325,7 @@ impl BookmarkCollector {
         }))
     }
 
-    fn discovery_issue(
+    pub(crate) fn discovery_issue(
         path: &Path,
         browser: Option<&str>,
         error: &anyhow::Error,
@@ -328,7 +341,7 @@ impl BookmarkCollector {
         })
     }
 
-    fn installation_identity(path: &Path) -> String {
+    pub(crate) fn installation_identity(path: &Path) -> String {
         let canonical = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
         #[cfg(unix)]
         {
@@ -340,7 +353,7 @@ impl BookmarkCollector {
         format!("path:{}", canonical.to_string_lossy())
     }
 
-    fn deduplicate_installations(installations: &mut Vec<BrowserInstallation>) {
+    pub(crate) fn deduplicate_installations(installations: &mut Vec<BrowserInstallation>) {
         let mut seen = HashSet::new();
         installations.retain(|installation| {
             seen.insert(Self::installation_identity(&installation.root_path))
@@ -622,6 +635,11 @@ impl BookmarkCollector {
                 });
                 profiles
                     .entry(path.clone())
+                    .and_modify(|p| {
+                        if let Some(display) = section.get("Name").filter(|s| !s.is_empty()) {
+                            p.name.clone_from(display);
+                        }
+                    })
                     .or_insert(BrowserProfile { id, name, path });
             }
         }
@@ -1799,6 +1817,20 @@ mod tests {
         assert_eq!(profiles.len(), 1);
         assert_eq!(profiles[0].name, "External Work");
         assert_eq!(profiles[0].path, external);
+        let conventional = firefox.root_path.join("Profiles/random.default");
+        fs::create_dir_all(&conventional).unwrap();
+        fs::write(conventional.join("places.sqlite"), []).unwrap();
+        fs::write(
+            firefox.root_path.join("profiles.ini"),
+            "[Profile0]\nName=Personal\nIsRelative=1\nPath=Profiles/random.default\n",
+        )
+        .unwrap();
+        let profiles = BookmarkCollector::discover_profiles(&firefox).unwrap();
+        assert_eq!(profiles.len(), 1);
+        assert_eq!(
+            (&*profiles[0].id, &*profiles[0].name),
+            ("random.default", "Personal")
+        );
     }
 
     #[test]

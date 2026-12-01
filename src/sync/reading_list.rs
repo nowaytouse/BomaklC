@@ -158,21 +158,21 @@ pub(crate) fn collect_installed_lists_cancellable(
                 Ok((items, status)) => {
                     let count = items.len();
                     bookmarks.extend(items.into_iter().map(|item| item_bookmark(&source, item)));
-                    reports.push(report(
+                    let mut row = report(
                         &installation.name,
                         &profile.name,
                         &collection_path,
                         status,
                         count,
-                    ));
+                    );
+                    row["profile_id"] = serde_json::json!(profile.id);
+                    reports.push(row);
                 }
                 Err(error) if allow_partial => {
-                    reports.push(failed_report(
-                        &installation,
-                        &profile.name,
-                        &collection_path,
-                        &error,
-                    ));
+                    let mut row =
+                        failed_report(&installation, &profile.name, &collection_path, &error);
+                    row["profile_id"] = serde_json::json!(profile.id);
+                    reports.push(row);
                 }
                 Err(error) => return Err(error),
             }

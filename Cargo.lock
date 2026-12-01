@@ -823,6 +823,8 @@ dependencies = [
  "hickory-resolver",
  "indicatif",
  "lz4_flex",
+ "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
  "pbkdf2 0.13.0",
  "plist",
  "proptest",

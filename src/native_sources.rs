@@ -44,6 +44,32 @@ pub struct BrowserImport {
     pub sources: Vec<SourceRow>,
 }
 
+impl SourceRow {
+    pub fn is_shared_safari_store(&self) -> bool {
+        matches!(
+            self.browser.as_str(),
+            "Safari" | "Safari Technology Preview"
+        ) && matches!(self.collection.as_str(), "bookmarks" | "reading_list")
+    }
+}
+
+/// Count only profiles that contributed records, not detected, empty, or failed stores.
+pub fn imported_profiles(rows: &[SourceRow]) -> Vec<String> {
+    rows.iter()
+        .filter(|r| {
+            matches!(r.collection.as_str(), "bookmarks" | "reading_list")
+                && r.state == SourceState::Imported
+                && r.count.is_some_and(|n| n > 0)
+                && !r.profile.is_empty()
+                && r.profile != "Unidentified Profile"
+                && !r.is_shared_safari_store()
+        })
+        .map(|r| format!("{} · {}", r.browser, r.profile))
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect()
+}
+
 #[cfg(test)]
 pub(crate) fn collect_selected_browser_copy(
     bookmarks: Vec<crate::data_types::models::BrowserInstallation>,
@@ -394,6 +420,12 @@ fn profile_name(profile: &Value) -> String {
 }
 
 fn external_profile_name(source: &Value, sources: &Value) -> String {
+    if let Some(id) = string(source, "profile_id") {
+        return match string(source, "profile") {
+            Some(name) if name != id => format!("{name} ({id})"),
+            _ => id.into(),
+        };
+    }
     let browser = string(source, "browser");
     let path = string(source, "path").map(Path::new);
     if let (Some(browser), Some(path)) = (browser, path) {
@@ -408,8 +440,10 @@ fn external_profile_name(source: &Value, sources: &Value) -> String {
                     .into_iter()
                     .flatten()
                 {
-                    if string(profile, "source_path").is_some_and(|source| path.starts_with(source))
-                    {
+                    if string(profile, "source_path").is_some_and(|source| {
+                        path == Path::new(source)
+                            || path == Path::new(source).join("Sync Data/LevelDB")
+                    }) {
                         return profile_name(profile);
                     }
                 }
@@ -603,9 +637,25 @@ mod tests {
             .collect::<Vec<_>>();
         assert_eq!(work.len(), 2);
         assert_ne!(work[0].collection, work[1].collection);
+        assert_eq!(imported_profiles(&rows), ["Chrome · Work (Profile 1)"]);
         assert!(rows
             .iter()
             .any(|row| row.profile == "Read only (Profile 2)" && row.state == SourceState::Empty));
+    }
+
+    #[test]
+    fn reading_only_identity_does_not_inherit_an_ancestor_and_shared_is_not_a_user() {
+        let report = json!({"sources":{"installed_browsers":[{"browser_name":"Chrome","profiles":[
+            {"profile_id":"Default", "profile_name":"Home", "source_path":"/test","read_success":true,"bookmark_count":0}
+        ]}],"external_files_and_directories":[
+            {"browser":"Chrome","profile":"Work","path":"/test/Profile 2/Sync Data/LevelDB","source_type":"reading_list","status":"complete","bookmark_count":2},
+            {"browser":"Chrome","profile":"Work","profile_id":"Profile 3","path":"/other/location","source_type":"reading_list","status":"complete","bookmark_count":1},
+            {"browser":"Safari","profile":"Default","source_type":"reading_list","status":"complete","bookmark_count":6}
+        ]}});
+        assert_eq!(
+            imported_profiles(&rows_from_report(&report)),
+            ["Chrome · Work (Profile 2)", "Chrome · Work (Profile 3)"]
+        );
     }
 
     #[test]

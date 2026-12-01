@@ -16,6 +16,7 @@ mod copy;
 mod duplicate_review;
 mod duplicates;
 mod folder_chooser;
+mod installed_sources;
 mod list_selection;
 mod source_selection;
 
@@ -54,6 +55,9 @@ struct Workspace {
     prompting: bool,
     scan: Option<ScanHandle>,
     source_details: Vec<native_sources::SourceRow>,
+    source_profiles: Vec<String>,
+    show_source_details: bool,
+    local_selections: Vec<String>,
     logo: Arc<Image>,
     focus: gpui::FocusHandle,
     list_focus: gpui::FocusHandle,
@@ -67,6 +71,7 @@ struct Workspace {
     browser_picker_focus: Vec<gpui::FocusHandle>,
     picker_scroll: gpui::ScrollHandle,
     browser_picker_issues: Vec<serde_json::Value>,
+    picker_scope: installed_sources::PickerScope,
 }
 
 impl Workspace {
@@ -123,6 +128,9 @@ impl Workspace {
             prompting: false,
             scan: None,
             source_details: Vec::new(),
+            source_profiles: Vec::new(),
+            show_source_details: false,
+            local_selections: Vec::new(),
             logo: Arc::new(Image::from_bytes(
                 ImageFormat::Png,
                 include_bytes!("../assets/branding/bomaklc-symbol.png").to_vec(),
@@ -137,6 +145,8 @@ impl Workspace {
                 "import",
                 "picker-import",
                 "picker-cancel",
+                "picker-local",
+                "source-details",
                 "picker-all",
                 "picker-none",
                 "picker-bookmarks",
@@ -186,6 +196,7 @@ impl Workspace {
             browser_picker_focus: Vec::new(),
             picker_scroll: gpui::ScrollHandle::new(),
             browser_picker_issues: Vec::new(),
+            picker_scope: Default::default(),
         };
         if let Some(doc) = doc {
             let error = workspace.message.clone();
@@ -318,7 +329,10 @@ impl Workspace {
         };
         self.doc = Some(doc);
         self.directory = directory;
+        self.source_profiles = native_sources::imported_profiles(&sources);
         self.source_details = sources;
+        self.show_source_details = false;
+        self.local_selections.clear();
         self.decisions.clear();
         self.marked_removals = 0;
         self.last_exported.clear();
@@ -387,14 +401,18 @@ impl Workspace {
         self.message = "Looking for browser installations…".into();
         cx.spawn(async move |this, cx| {
             let result = cx.background_spawn(async move {
-                crate::sync::collector::BookmarkCollector::discover_installations_with_report()
+                installed_sources::discover().map(|(apps,issues)|{
+                    let profiles=apps.iter().map(installed_sources::profiles).collect::<Vec<_>>();
+                    (apps,issues,profiles)
+                })
             }).await;
             let _ = this.update(cx, |this, cx| {
                 this.busy = false;
                 match result {
-                    Ok((installations, issues)) => {
+                    Ok((installations, issues, profiles)) => {
                         this.message = if issues.is_empty() { "Choose browser collections to import.".into() } else { format!("Choose browser collections; {} discovery issue(s) could not be inspected.", issues.len()) };
                         this.browser_picker_focus = (0..installations.len() * 3).map(|_| cx.focus_handle().tab_stop(true)).collect();
+                        this.picker_scope = installed_sources::PickerScope{installed:installations.len(),base_issues:issues.len(),local_visible:false,profiles};
                         this.browser_picker_issues = issues;
                         this.browser_picker = Some(installations.into_iter().map(|i| (i, false, false)).collect());
                     }
@@ -472,6 +490,12 @@ impl Workspace {
             return;
         }
         self.busy = true;
+        let local_selections = picker
+            .iter()
+            .skip(self.picker_scope.installed)
+            .filter(|(_, b, r)| *b || *r)
+            .map(|(s, _, _)| s.name.clone())
+            .collect();
         let issues = std::mem::take(&mut self.browser_picker_issues);
         self.message = "Reading browser profiles and reading lists…".into();
         let cancellation = crate::sync::cancellation::Cancellation::default();
@@ -504,6 +528,7 @@ impl Workspace {
                         sources,
                     }) => {
                         this.accept(document, Some(directory), sources);
+                        this.local_selections = local_selections;
                     }
                     Err(error) => this.message = format!("Browser import failed: {error:#}"),
                 }
@@ -1084,6 +1109,11 @@ impl Workspace {
         match id {
             "import" => self.import_browsers(window, cx),
             "picker-import" => self.request_replace("picker-import", window, cx),
+            "picker-local" => self.toggle_local_sources(cx),
+            "source-details" => {
+                self.show_source_details = !self.show_source_details;
+                cx.notify();
+            }
             "picker-all" | "picker-none" | "picker-bookmarks" | "picker-reading" => {
                 if let Some(picker) = &mut self.browser_picker {
                     let bulk = match id {
@@ -1338,7 +1368,21 @@ impl Render for Workspace {
             let weak = cx.entity().downgrade();
             div()
                 .id(id)
-                .role(gpui::Role::Button)
+                .role(if id == "picker-local" {
+                    gpui::Role::CheckBox
+                } else {
+                    gpui::Role::Button
+                })
+                .when(id == "picker-local", |v| {
+                    v.aria_toggled(if self.picker_scope.local_visible {
+                        gpui::Toggled::True
+                    } else {
+                        gpui::Toggled::False
+                    })
+                })
+                .when(id == "source-details", |v| {
+                    v.aria_expanded(self.show_source_details)
+                })
                 .aria_label(label)
                 .when(id == "dup-tools", |v| v.aria_expanded(self.selection_tools))
                 .track_focus(&self.controls[id])
@@ -1375,13 +1419,14 @@ impl Render for Workspace {
                 .sum::<usize>();
             let summary = if lang.prefers_chinese() {
                 format!(
-                    "发现 {} 个安装位置 · 已选择 {chosen} 个来源（尚未导入）",
-                    picker.len()
+                    "已确认安装 {} 个 · 已显示仅本地来源 {} 个 · 已勾选 {chosen} 项（尚未导入）",
+                    self.picker_scope.installed,
+                    picker.len() - self.picker_scope.installed
                 )
             } else {
                 format!(
-                    "{} installations · {chosen} collections selected (not yet imported)",
-                    picker.len()
+                    "{} installed · {} local-only shown · {chosen} collections selected (not imported yet)",
+                    self.picker_scope.installed, picker.len()-self.picker_scope.installed
                 )
             };
             return div().size_full().track_focus(&self.focus).on_key_down(cx.listener(Self::key_down))
@@ -1390,10 +1435,14 @@ impl Render for Workspace {
                 .on_mouse_up_out(gpui::MouseButton::Left, cx.listener(|this, _, _, _| this.drag = None))
                 .p_5().flex().flex_col().gap_3().bg(rgb(bg)).text_color(rgb(ink))
                 .child(div().flex().items_center().gap_3().child(img(self.logo.clone()).size(px(64.))).child(div().flex().flex_col().child(div().text_2xl().font_weight(gpui::FontWeight::BOLD).child(copy::text(lang, "Choose browser sources"))).child(div().id("picker-summary").role(gpui::Role::Label).aria_label(summary.clone()).child(summary))))
-                .child(copy::tr(lang, "点击选择，或按住选择框拖过多行批量选择或取消；拖动沿用起始列。只有点“导入已选来源”才会读取。", "Click to select, or press and drag a checkbox across rows to select or clear the starting column. Nothing is read until you import."))
+                .child(copy::tr(lang, "下列用户配置来自本机资料。点选或拖选收藏夹和阅读列表；点「导入已选来源」才读取内容。", "Profiles below are detected locally. Click or drag to select collections; contents are read only when you import."))
+                .child(button("picker-local", if self.picker_scope.local_visible {copy::tr(lang,"☑  显示仅有本地数据的来源","☑  Show local-only sources")} else {copy::tr(lang,"☐  显示仅有本地数据的来源","☐  Show local-only sources")}))
+                .when(self.busy, |v|v.child(copy::tr(lang,"正在查找本地收藏夹和阅读列表…","Looking for local bookmark and reading-list stores…")))
+                .when(!self.picker_scope.local_visible && self.browser_picker_issues.len()>self.picker_scope.base_issues,|v|v.child(copy::tr(lang,"未能完成本地资料查找。可再次勾选重试，或继续导入已安装来源。","Local discovery did not finish. Select the option to retry, or continue with the installed sources.")))
+                .when(self.picker_scope.local_visible && picker.len()==self.picker_scope.installed,|v|v.child(copy::tr(lang,"在可检查的位置没有找到额外的本地资料。","No additional local stores found in accessible locations.")))
                 .child(div().flex().items_center().flex_wrap().gap_2().child(button("picker-all", copy::tr(lang, "全选", "Select all"))).child(button("picker-none", copy::tr(lang, "全不选", "Select none"))).child(button("picker-bookmarks", copy::tr(lang, "仅收藏夹", "Bookmarks only"))).child(button("picker-reading", copy::tr(lang, "仅阅读列表", "Reading lists only"))))
                 .when(!self.browser_picker_issues.is_empty(), |v| v.child(div().text_sm().text_color(rgb(muted)).child(format!("{}: {}", copy::tr(lang, "未能检查的位置", "Locations unavailable"), self.browser_picker_issues.len()))))
-                .when(picker.is_empty(), |v| v.child(copy::tr(lang, "没有发现可导入的安装位置。返回后可改为打开已导出的 HTML。", "No installations found. Go back to open an exported HTML file.")))
+                .when(picker.is_empty(), |v| v.child(copy::tr(lang, "没有发现已安装且有本地资料的受支持浏览器。可勾选上方选项查找遗留资料，或返回打开 HTML。", "No supported installed browser with local storage was found. Try local-only sources above, or go back and open an HTML export.")))
                 .child(div().id("browser-catalog").track_scroll(&self.picker_scroll).flex_1().min_h_0().overflow_y_scroll().children(picker.iter().enumerate().map(|(i, row)| {
                     let (install, bookmarks, reading) = row;
                     let toggle = |col: usize, state: source_selection::State, label: &'static str| {
@@ -1430,7 +1479,14 @@ impl Render for Workspace {
                         .child(div().id(("browser-name", i)).flex_1().min_w_0().flex().flex_col().cursor_pointer()
                             .on_mouse_down(gpui::MouseButton::Left, cx.listener({ let select = source_selection::state(row) != source_selection::State::On; move |this, _, _, _| this.begin_drag(Some(2), i, select) }))
                             .on_click(cx.listener(move |this, _, _, cx| { if !this.suppress_drag_click { this.toggle_collection(i, 2, cx); } }))
-                            .child(install.name.clone()).child(div().truncate().text_xs().text_color(rgb(muted)).child(install.root_path.to_string_lossy().into_owned())))
+                            .child(format!("{}  ·  {}",install.name, if i<self.picker_scope.installed {copy::tr(lang,"已安装","Installed")} else {copy::tr(lang,"仅本地数据（未确认安装）","Local data only (installation unconfirmed)")}))
+                            .child({let names=match self.picker_scope.profiles.get(i) {
+                                Some(installed_sources::Profiles::Named(names)) if !names.is_empty()=>format!("{}{}",copy::tr(lang,"发现的用户配置：","Detected profiles: "),names.join(" · ")),
+                                Some(installed_sources::Profiles::SharedSafari)=>copy::tr(lang,"Safari 共享资料库；不推断个人配置","Shared Safari store; personal profiles not attributed").into(),
+                                Some(installed_sources::Profiles::Named(_))=>copy::tr(lang,"未发现可读的用户配置","No profile store found").into(),
+                                _=>copy::tr(lang,"用户配置暂无法核实","Profiles could not be verified").into(),
+                            };div().id(("profile-preview",i)).role(gpui::Role::Label).aria_label(names.clone()).text_sm().child(names)})
+                            .child(div().truncate().text_xs().text_color(rgb(muted)).child(install.root_path.to_string_lossy().into_owned())))
                         .child(toggle(0, if *bookmarks { source_selection::State::On } else { source_selection::State::Off }, "Bookmarks"))
                         .when_else(!matches!(install.kind, crate::data_types::models::BrowserKind::Firefox(_)), |v| v.child(toggle(1, if *reading { source_selection::State::On } else { source_selection::State::Off }, "Reading list")), |v| v.child(div().text_sm().text_color(rgb(muted)).child(copy::tr(lang, "阅读列表不支持", "Reading list unsupported"))))
                 })))
@@ -1852,9 +1908,22 @@ impl Render for Workspace {
                     let detail = format!("{}  {}  ·  {}  ·  {}",copy::tr(self.prefs.language,"正在查看：","Viewing:"),folder,item.title,item.url);
                     bar.child(div().id("detail-strip").role(gpui::Role::Status).aria_label(detail.clone()).flex_1().min_w_0().overflow_x_scroll().whitespace_nowrap().text_sm().text_color(rgb(muted)).child(detail))
                 })))
-            .when(!self.source_details.is_empty(), |view| view.child(div().id("sources").max_h(px(120.)).overflow_y_scroll().text_sm().text_color(rgb(muted)).children(self.source_details.iter().enumerate().map(|(idx, source)| {
+            .when(!self.source_details.is_empty(), |view| {
+                let lang = self.prefs.language;
+                let n=self.source_profiles.len();
+                let names=self.source_profiles.iter().take(3).map(String::as_str).collect::<Vec<_>>().join("、");
+                let more=if n>3 {format!("  +{}",n-3)} else {String::new()};
+                let summary=if lang.prefers_chinese(){format!("已核实有条目导入的用户配置：{n} 个　{names}{more}")}else{format!("Verified profiles contributing items: {n}   {names}{more}")};
+                let shared=self.source_details.iter().filter(|r|r.is_shared_safari_store() && r.state==native_sources::SourceState::Imported).map(|r|r.browser.as_str()).collect::<BTreeSet<_>>().into_iter().collect::<Vec<_>>().join(", ");
+                view.child(div().flex().gap_2().items_center().child(div().id("imported-profile-count").role(gpui::Role::Status).aria_label(summary.clone()).flex_1().min_w_0().truncate().child(summary))
+                    .child(button("source-details",if self.show_source_details {copy::tr(lang,"收起来源明细","Hide import details")} else {copy::tr(lang,"查看来源明细","Show import details")})))
+                    .when(!shared.is_empty(),|v|{let line=format!("{shared} · {}",copy::tr(lang,"已导入共享资料库；未归属到个人配置。","Shared store imported; no personal profile attributed."));v.child(div().id("shared-store-summary").role(gpui::Role::Label).aria_label(line.clone()).text_sm().child(line))})
+                    .when(!self.local_selections.is_empty(),|v|{let line=format!("{}{}",copy::tr(lang,"勾选的仅本地来源：","Selected local-only sources: "),self.local_selections.join(", "));v.child(div().id("local-store-summary").role(gpui::Role::Label).aria_label(line.clone()).text_sm().child(line))})
+            })
+            .when(self.show_source_details && !self.source_details.is_empty(), |view| view.child(div().id("sources").role(gpui::Role::List).max_h(px(160.)).overflow_y_scroll().text_sm().text_color(rgb(muted)).children(self.source_details.iter().enumerate().map(|(idx, source)| {
                 let zh = self.prefs.language.prefers_chinese();
-                let line = format!("{} · {} · {} · {} · {} · {}", source.browser, source.profile, copy::collection_label(zh, &source.collection), copy::source_label(zh, source.state), source.count.map(|n| n.to_string()).unwrap_or_else(|| "—".into()), source.detail);
+                let profile = if source.is_shared_safari_store() { copy::tr(self.prefs.language,"共享资料库","Shared store") } else {source.profile.as_str()};
+                let line = format!("{} · {} · {} · {} · {} · {}", source.browser, profile, copy::collection_label(zh, &source.collection), copy::source_label(zh, source.state), source.count.map(|n| n.to_string()).unwrap_or_else(|| "—".into()), source.detail);
                 div().id(("source-line", idx)).role(gpui::Role::ListItem).aria_label(line.clone()).flex().gap_2().items_center().when_some(browser_marks::asset_path(&source.browser), |row, path| row.child(img(path).size(px(18.)))).child(line)
             })))))
     }

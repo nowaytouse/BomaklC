@@ -9,11 +9,15 @@ default-run = "browser-bookmark-sync"
 autobins = false
 
 [features]
-gpui-ui = ["dep:gpui", "dep:gpui_platform"]
+gpui-ui = ["dep:gpui", "dep:gpui_platform", "dep:objc2-app-kit", "dep:objc2-foundation"]
 
 [lib]
 # Preserve the Rust library interface for existing callers.
 name = "browser_bookmark_sync"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-app-kit = { version = "0.3.2", optional = true, default-features = false, features = ["NSWorkspace"] }
+objc2-foundation = { version = "0.3.2", optional = true, default-features = false, features = ["std", "NSArray", "NSString", "NSURL"] }
 
 [dependencies]
 # CLI framework (latest)
