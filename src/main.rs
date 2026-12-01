@@ -5,7 +5,7 @@ use clap::{Parser, Subcommand};
 use tracing::{error, info, warn};
 
 use browser_bookmark_sync::{
-    browser_utils, browsers, data_types, expand_path, gui,
+    browser_utils, browsers, data_types, expand_path,
     health::{
         build_probe_plan, models::BackendObservation, reporting::ReportExporter,
         BookmarkTargetInput, DnsPolicy, HealthEngine, HealthEngineOptions, HealthVerdict,
@@ -40,7 +40,6 @@ fn is_disabled_non_core_command(command: &Commands) -> bool {
         command,
         Commands::History { .. }
             | Commands::ExportData { .. }
-            | Commands::Gui { .. }
             | Commands::Organize { .. }
             | Commands::Pipeline { .. }
             | Commands::WaterfoxCleanup { .. }
@@ -791,15 +790,6 @@ enum Commands {
         #[arg(short, long, default_value = "~/Downloads/waterfox_cleaned.html")]
         output: String,
     },
-
-    /// Launch local web GUI in browser (default: <http://127.0.0.1:7890>)
-    #[command(alias = "ui", alias = "dashboard")]
-    #[command(hide = true)]
-    Gui {
-        /// Port number for the local web server
-        #[arg(short, long, default_value = "7890")]
-        port: u16,
-    },
 }
 
 fn print_sync_warning() {
@@ -1149,7 +1139,7 @@ async fn validate_exported_copy(
 async fn run_cli(cli: Cli) -> Result<()> {
     if is_disabled_non_core_command(&cli.command) {
         anyhow::bail!(
-            "This legacy command is disabled: use the core collect/export/check/quarantine workflow; history, organization, legacy pipelines, sensitive export, and GUI are unsupported"
+            "This legacy command is disabled: use the core collect/export/check/quarantine workflow; history, organization, legacy pipelines and sensitive export are unsupported"
         );
     }
 
@@ -2667,10 +2657,6 @@ async fn run_cli(cli: Cli) -> Result<()> {
                 .await?;
             info!("✅ Waterfox cleanup export complete: {}", expanded_output);
         }
-
-        Commands::Gui { port } => {
-            gui::start_gui(port).await?;
-        }
     }
 
     Ok(())
@@ -2922,11 +2908,18 @@ mod cli_tests {
     }
 
     #[test]
-    fn sensitive_and_gui_legacy_commands_are_disabled() {
+    fn web_dashboard_and_its_aliases_are_not_cli_commands() {
+        for name in ["gui", "ui", "dashboard"] {
+            assert!(matches!(Cli::try_parse_from(["bsync", name]),
+                Err(error) if error.kind() == clap::error::ErrorKind::InvalidSubcommand));
+        }
+    }
+
+    #[test]
+    fn sensitive_legacy_commands_are_disabled() {
         for args in [
             &["bsync", "history"][..],
             &["bsync", "export-data"][..],
-            &["bsync", "gui"][..],
             &[
                 "bsync",
                 "organize",

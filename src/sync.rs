@@ -128,6 +128,7 @@ pub struct SyncEngine {
     adapters: Vec<Box<dyn BrowserAdapter + Send + Sync>>,
     last_sync_time: Option<i64>,
     import_cancellation: cancellation::Cancellation,
+    import_installations: Option<Vec<crate::data_types::models::BrowserInstallation>>,
 }
 
 fn atomic_copy_replace(source: &Path, target: &Path) -> Result<()> {
@@ -168,15 +169,25 @@ impl SyncEngine {
             adapters,
             last_sync_time: None,
             import_cancellation: cancellation::Cancellation::default(),
+            import_installations: None,
         })
     }
 
-    #[cfg(feature = "native-gui")]
+    #[cfg(feature = "gpui-ui")]
     pub(crate) fn with_import_cancellation(
         mut self,
         cancellation: cancellation::Cancellation,
     ) -> Self {
         self.import_cancellation = cancellation;
+        self
+    }
+
+    #[cfg(feature = "gpui-ui")]
+    pub(crate) fn with_import_installations(
+        mut self,
+        installations: Vec<crate::data_types::models::BrowserInstallation>,
+    ) -> Self {
+        self.import_installations = Some(installations);
         self
     }
 
@@ -4073,6 +4084,7 @@ mod tests {
             adapters: vec![Box::new(CancelReadAdapter(cancellation.clone()))],
             last_sync_time: None,
             import_cancellation: cancellation,
+            import_installations: None,
         };
         let directory = tempfile::tempdir().unwrap();
         let html = directory.path().join("cancelled.html");
@@ -4256,6 +4268,7 @@ mod tests {
                 })],
                 last_sync_time: None,
                 import_cancellation: cancellation::Cancellation::default(),
+                import_installations: None,
             };
             engine.restore_backup("Chrome", None).await.unwrap();
             if file_name == "places.sqlite" {
@@ -4279,6 +4292,7 @@ mod tests {
             adapters: vec![Box::new(MultiProfileWriteTestAdapter { path })],
             last_sync_time: None,
             import_cancellation: cancellation::Cancellation::default(),
+            import_installations: None,
         };
 
         let error = engine
@@ -5435,13 +5449,24 @@ impl SyncEngine {
         merge: bool,
         exclude_onion: bool,
         cancellation: &cancellation::Cancellation,
+        installations: Option<Vec<crate::data_types::models::BrowserInstallation>>,
     ) -> Result<(Vec<Bookmark>, InventoryReport)> {
         let snapshots = tempfile::tempdir().context("create isolated profile snapshots")?;
-        let (tree, inventory, _) = collector::BookmarkCollector::collect_all_cancellable(
-            snapshots.path(),
-            exclude_onion,
-            cancellation,
-        )?;
+        let (tree, inventory, _) = if let Some(installations) = installations {
+            collector::BookmarkCollector::collect_discovered_installations_cancellable(
+                snapshots.path(),
+                exclude_onion,
+                installations,
+                cancellation,
+                true,
+            )?
+        } else {
+            collector::BookmarkCollector::collect_all_cancellable(
+                snapshots.path(),
+                exclude_onion,
+                cancellation,
+            )?
+        };
         Ok((Self::legacy_bookmarks_from_tree(tree, merge), inventory))
     }
 
@@ -5464,6 +5489,7 @@ impl SyncEngine {
                 merge,
                 config.exclude_onion,
                 &cancellation::Cancellation::default(),
+                None,
             )?;
             all_bookmarks.extend(bookmarks);
             return Ok(all_bookmarks);
@@ -5553,7 +5579,8 @@ impl SyncEngine {
         let verbose = config.verbose;
         info!("📤 Exporting bookmarks to HTML...");
 
-        let comprehensive = config.all_profiles && Self::requests_all_browsers(browser_names);
+        let comprehensive = self.import_installations.is_some()
+            || config.all_profiles && Self::requests_all_browsers(browser_names);
         // Determine target browsers
         let target_adapters: Vec<_> = if comprehensive {
             Vec::new()
@@ -5614,11 +5641,17 @@ impl SyncEngine {
             all_bookmarks.extend(extra_bookmarks);
         }
 
-        if comprehensive {
+        if comprehensive
+            && self
+                .import_installations
+                .as_ref()
+                .is_none_or(|items| !items.is_empty())
+        {
             let (bookmarks, inventory) = Self::collect_comprehensive_profiles(
                 merge,
                 config.exclude_onion,
                 &self.import_cancellation,
+                self.import_installations.clone(),
             )?;
             inventory_warnings = inventory.warnings.clone();
             for warning in &inventory.warnings {
@@ -5662,7 +5695,7 @@ impl SyncEngine {
                 }));
             }
             all_bookmarks.extend(bookmarks);
-        } else {
+        } else if !comprehensive {
             for adapter in &target_adapters {
                 self.import_cancellation.check()?;
                 let browser_name = adapter.browser_type().name();

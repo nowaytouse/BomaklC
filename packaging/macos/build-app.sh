@@ -121,8 +121,8 @@ cp "$root/packaging/macos/Info.plist" "$candidate/Contents/Info.plist"
 cp "$target/release/bomaklc" "$candidate/Contents/MacOS/bomaklc"
 cp "$target/release/browser-bookmark-sync" "$resources/bsync"
 for size in 16 32 128 256 512; do
-    sips -z "$size" "$size" "$root/assets/branding/bookmark-bsync-cat-card-3d.png" --out "$iconset/icon_${size}x${size}.png" >/dev/null
-    sips -z "$((size * 2))" "$((size * 2))" "$root/assets/branding/bookmark-bsync-cat-card-3d.png" --out "$iconset/icon_${size}x${size}@2x.png" >/dev/null
+    sips -z "$size" "$size" "$root/assets/branding/bomaklc-symbol.png" --out "$iconset/icon_${size}x${size}.png" >/dev/null
+    sips -z "$((size * 2))" "$((size * 2))" "$root/assets/branding/bomaklc-symbol.png" --out "$iconset/icon_${size}x${size}@2x.png" >/dev/null
 done
 iconutil --convert icns --output "$resources/AppIcon.icns" "$iconset"
 codesign --force --sign - --timestamp=none "$resources/bsync"

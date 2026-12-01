@@ -1,6 +1,60 @@
 //! UI copy follows the existing native language preference.
 
 use crate::native_preferences::LanguageChoice;
+use crate::native_sources::SourceState;
+
+pub(super) fn collection_label(zh: bool, collection: &str) -> &str {
+    match collection {
+        "bookmarks" => {
+            if zh {
+                "收藏夹"
+            } else {
+                "Bookmarks"
+            }
+        }
+        "reading_list" => {
+            if zh {
+                "阅读列表"
+            } else {
+                "Reading list"
+            }
+        }
+        "source_coverage" => {
+            if zh {
+                "来源覆盖范围"
+            } else {
+                "Source coverage"
+            }
+        }
+        "browser_discovery" => {
+            if zh {
+                "来源发现（未验证）"
+            } else {
+                "Source discovery (unverified)"
+            }
+        }
+        _ => collection,
+    }
+}
+
+pub(super) fn source_label(zh: bool, state: SourceState) -> &'static str {
+    let (chinese, english) = match state {
+        SourceState::Imported => ("已导入", "Imported"),
+        SourceState::Empty => ("已读取 · 确认为空", "Read · verified empty"),
+        SourceState::Detected => ("已发现 · 尚未读取", "Detected · not read"),
+        SourceState::Unsupported => ("当前不支持", "Unsupported"),
+        SourceState::Unavailable => ("来源不可用", "Unavailable"),
+        SourceState::PermissionDenied => ("权限不足", "Permission denied"),
+        SourceState::Failed => ("读取失败", "Failed"),
+        SourceState::Unverified => ("未验证", "Unverified"),
+        SourceState::Skipped => ("已跳过", "Skipped"),
+    };
+    if zh {
+        chinese
+    } else {
+        english
+    }
+}
 
 pub fn tr<'a>(language: LanguageChoice, zh: &'a str, en: &'a str) -> &'a str {
     if language.prefers_chinese() {
@@ -26,6 +80,9 @@ pub fn text(language: LanguageChoice, english: &str) -> &str {
         "Check health" => "开始检测",
         "Refresh check" => "刷新检测",
         "Keep selected" => "保留所选",
+        "Exact duplicates" => "精确查重",
+        "All bookmarks" => "返回全部书签",
+        "Mark duplicate copies" => "标记重复副本",
         "Select confirmed dead" => "选中已确认失效项",
         "Remove selected" => "移除所选",
         "Undo" => "撤销",
@@ -47,7 +104,13 @@ pub fn text(language: LanguageChoice, english: &str) -> &str {
         "Recheck" => "需重新检测",
         "◷  Open previous check" => "◷  打开已有检测",
         "Language: cycle" => "切换语言",
-        "Open classic settings…" => "打开经典设置…",
+        "Choose browser sources" => "选择浏览器来源",
+        "Bookmarks" => "收藏夹",
+        "Reading list" => "阅读列表",
+        "Import selected" => "导入已选来源",
+        "Back" => "返回",
+        "Looking for browser installations…" => "正在查找可选择的浏览器…",
+        "Browser import cancelled; current review is unchanged." => "已取消导入，原审阅内容未改变。",
         "Cancel import" => "取消导入",
         "selected" => "已选中",
         "not selected" => "未选中",

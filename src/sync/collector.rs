@@ -675,6 +675,7 @@ impl BookmarkCollector {
                 exclude_onion,
                 installations,
                 cancellation,
+                false,
             )?;
         for issue in issues {
             if let Some(error) = issue["error"].as_str() {
@@ -697,14 +698,16 @@ impl BookmarkCollector {
             exclude_onion,
             installations,
             &super::cancellation::Cancellation::default(),
+            false,
         )
     }
 
-    fn collect_discovered_installations_cancellable(
+    pub(crate) fn collect_discovered_installations_cancellable(
         output_dir: &Path,
         exclude_onion: bool,
         installations: Vec<BrowserInstallation>,
         cancellation: &super::cancellation::Cancellation,
+        bookmarks_only: bool,
     ) -> Result<(BookmarkTree, InventoryReport, RunManifest)> {
         cancellation.check()?;
         let snapshots_dir = output_dir.join("snapshots");
@@ -768,7 +771,20 @@ impl BookmarkCollector {
                 let mut read_success = true;
                 let mut read_error = None;
 
-                let snapshot_result = create_profile_snapshot(prof, &snapshot_root);
+                let targets: &[&str] = match inst.kind {
+                    BrowserKind::Chromium(_) => &["Bookmarks"],
+                    BrowserKind::Firefox(_) => &["places.sqlite"],
+                    BrowserKind::Safari => &["Bookmarks.plist"],
+                };
+                let snapshot_result = if bookmarks_only {
+                    crate::browser_utils::create_profile_snapshot_with_targets(
+                        prof,
+                        &snapshot_root,
+                        targets,
+                    )
+                } else {
+                    create_profile_snapshot(prof, &snapshot_root)
+                };
                 cancellation.check()?;
                 match snapshot_result {
                     Ok(snapshot) => {
@@ -1392,6 +1408,7 @@ mod tests {
             false,
             Vec::new(),
             &cancellation,
+            false,
         )
         .unwrap_err();
         assert!(error.is::<super::super::cancellation::Cancelled>());

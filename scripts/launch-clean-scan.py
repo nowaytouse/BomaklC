@@ -17,6 +17,7 @@ import signal
 import socket
 import subprocess
 import sys
+import tempfile
 from datetime import datetime, timezone
 from urllib.parse import urlsplit
 
@@ -34,9 +35,19 @@ def digest(path):
 
 
 def write_new(path, value):
-    with path.open("x", encoding="utf-8") as output:
-        json.dump(value, output, indent=2)
-        output.write("\n")
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
+                                         prefix=f".{path.name}.", delete=False) as output:
+            temporary = Path(output.name)
+            json.dump(value, output, indent=2)
+            output.write("\n")
+            output.flush()
+            os.fsync(output.fileno())
+        os.link(temporary, path)
+    finally:
+        if temporary is not None:
+            temporary.unlink()
 
 
 def write_atomic(path, value):
@@ -101,8 +112,12 @@ def validate_proxy(proxy):
             or not parsed.port or parsed.username or parsed.password or parsed.path not in ("", "/")
             or parsed.query or parsed.fragment):
         raise RuntimeError("proxy must be a local HTTP proxy URL")
-    with socket.create_connection((parsed.hostname, parsed.port), timeout=2):
-        pass
+    try:
+        with socket.create_connection((parsed.hostname, parsed.port), timeout=2):
+            pass
+    except OSError as error:
+        raise RuntimeError(f"Local proxy {parsed.hostname}:{parsed.port} is unreachable. "
+                           "Start your proxy or explicitly choose Direct in Network settings.") from error
 
 
 def validate_network(files, request):
@@ -247,7 +262,7 @@ def worker(batch):
     finally:
         if child and child.poll() is None:
             exit_code = child.wait()
-        write_new(files["receipt"], {"process_exit_code": exit_code,
+        write_atomic(files["receipt"], {"process_exit_code": exit_code,
                                      "recorded_at": stamp(), "child_pid": child.pid if child else None,
                                      "termination_signal": termination_signal})
         signal.signal(signal.SIGTERM, old_sigterm)

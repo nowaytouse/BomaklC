@@ -44,17 +44,26 @@ pub struct BrowserImport {
     pub sources: Vec<SourceRow>,
 }
 
-/// Read browser/Profile snapshots and reading lists into an isolated HTML copy.
-/// Called on the GUI's worker thread, not its event loop. Unread sources remain
-/// explicit issues beside successful reads, never silently empty collections.
-pub fn collect_browser_copy() -> Result<BrowserImport> {
-    collect_browser_copy_cancellable(&Cancellation::default())
+#[cfg(test)]
+pub(crate) fn collect_selected_browser_copy(
+    bookmarks: Vec<crate::data_types::models::BrowserInstallation>,
+    reading_lists: Vec<crate::data_types::models::BrowserInstallation>,
+    cancellation: &Cancellation,
+) -> Result<BrowserImport> {
+    collect_selected_browser_copy_with_issues(bookmarks, reading_lists, Vec::new(), cancellation)
 }
 
-pub(crate) fn collect_browser_copy_cancellable(
+pub(crate) fn collect_selected_browser_copy_with_issues(
+    bookmarks: Vec<crate::data_types::models::BrowserInstallation>,
+    reading_lists: Vec<crate::data_types::models::BrowserInstallation>,
+    issues: Vec<Value>,
     cancellation: &Cancellation,
 ) -> Result<BrowserImport> {
     cancellation.check()?;
+    anyhow::ensure!(
+        !bookmarks.is_empty() || !reading_lists.is_empty(),
+        "Select at least one browser collection"
+    );
     let directory = tempfile::Builder::new()
         .prefix("bookmark-cleaner-import-")
         .tempdir()
@@ -70,11 +79,18 @@ pub(crate) fn collect_browser_copy_cancellable(
         .build()
         .context("create browser-import worker runtime")?;
     runtime.block_on(async {
-        let (extra, reports) = reading_list::collect_for_import_cancellable("all", cancellation)
-            .context("read supported browser/Profile reading lists")?;
+        let (extra, reports) = reading_list::collect_installed_lists_cancellable(
+            "all",
+            reading_lists,
+            issues,
+            true,
+            cancellation,
+        )
+        .context("read supported browser/Profile reading lists")?;
         cancellation.check()?;
         SyncEngine::new()?
             .with_import_cancellation(cancellation.clone())
+            .with_import_installations(bookmarks)
             .export_to_html_with_report(
                 None,
                 html_path,
@@ -423,13 +439,85 @@ fn external_profile_name(source: &Value, sources: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn selected_bookmarks_keep_duplicate_occurrences_without_reading_other_stores() -> Result<()> {
+        use crate::data_types::models::{BrowserInstallation, BrowserKind};
+        let temp = tempfile::tempdir()?;
+        let mut selected = Vec::new();
+        for browser in ["A", "B"] {
+            let root = temp.path().join(browser);
+            for profile in ["Default", "Profile 1"] {
+                let dir = root.join(profile);
+                std::fs::create_dir_all(dir.join("Sync Data/LevelDB"))?;
+                std::fs::write(dir.join("Sync Data/LevelDB/CURRENT"), "invalid")?;
+                std::fs::write(dir.join("Bookmarks"), br#"{"roots":{"bookmark_bar":{"id":"1","type":"folder","name":"Bar","children":[{"id":"2","type":"url","name":"Duplicate","url":"https://fixture.invalid/same"}]}}}"#)?;
+            }
+            selected.push(BrowserInstallation {
+                name: browser.into(),
+                kind: BrowserKind::Chromium(browser.into()),
+                channel: None,
+                root_path: root,
+            });
+        }
+        let unselected = temp.path().join("Unselected/Default/Bookmarks");
+        std::fs::create_dir_all(unselected.parent().unwrap())?;
+        std::fs::write(&unselected, b"not a bookmark file")?;
+        let selected_file = temp.path().join("A/Default/Bookmarks");
+        let before = std::fs::read(&selected_file)?;
+        let result = collect_selected_browser_copy(selected, Vec::new(), &Cancellation::default())?;
+        assert_eq!(result.document.items.len(), 4);
+        assert_eq!(std::fs::read(&selected_file)?, before);
+        assert_eq!(std::fs::read(&unselected)?, b"not a bookmark file");
+        assert_eq!(
+            result
+                .sources
+                .iter()
+                .filter(|s| s.collection == "bookmarks" && s.state == SourceState::Imported)
+                .count(),
+            4
+        );
+        assert!(!result.sources.iter().any(|s| s.browser == "Unselected"));
+        assert!(!result
+            .sources
+            .iter()
+            .any(|s| s.collection == "reading_list"));
+        assert!(
+            collect_selected_browser_copy(Vec::new(), Vec::new(), &Cancellation::default())
+                .is_err()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn reading_list_only_does_not_collect_bookmarks() -> Result<()> {
+        use crate::data_types::models::{BrowserInstallation, BrowserKind};
+        let temp = tempfile::tempdir()?;
+        let path = temp.path().join("Bookmarks.plist");
+        std::fs::write(&path, br#"<?xml version="1.0"?><plist version="1.0"><dict><key>Children</key><array><dict><key>Title</key><string>com.apple.ReadingList</string><key>Children</key><array><dict><key>ReadingList</key><dict/><key>URLString</key><string>https://fixture.invalid/read</string><key>URIDictionary</key><dict><key>title</key><string>Reading fixture</string></dict></dict></array></dict></array></dict></plist>"#)?;
+        let safari = BrowserInstallation {
+            name: "Safari fixture".into(),
+            kind: BrowserKind::Safari,
+            channel: None,
+            root_path: path,
+        };
+        let result =
+            collect_selected_browser_copy(Vec::new(), vec![safari], &Cancellation::default())?;
+        assert_eq!(result.document.items.len(), 1);
+        assert!(result
+            .sources
+            .iter()
+            .any(|s| s.collection == "reading_list" && s.state == SourceState::Imported));
+        assert!(!result.sources.iter().any(|s| s.collection == "bookmarks"));
+        Ok(())
+    }
     use serde_json::json;
 
     #[test]
     fn cancelled_browser_import_stops_before_any_live_source_read() {
         let cancellation = Cancellation::default();
         cancellation.cancel();
-        let result = collect_browser_copy_cancellable(&cancellation);
+        let result = collect_selected_browser_copy(Vec::new(), Vec::new(), &cancellation);
         let error = result
             .err()
             .expect("cancelled import must not produce a document");

@@ -11,7 +11,7 @@ pub(crate) struct Cancellation(Arc<AtomicBool>);
 pub(crate) struct Cancelled;
 
 impl Cancellation {
-    #[cfg(any(feature = "native-gui", test))]
+    #[cfg(any(feature = "gpui-ui", test))]
     pub(crate) fn cancel(&self) {
         self.0.store(true, Ordering::Relaxed);
     }

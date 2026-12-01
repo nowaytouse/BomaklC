@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="139 162 750 750" role="img" aria-label="Bookmark cat mascot peeking from an archive box with a bookmark ribbon">
+<defs>
+  <linearGradient id="tile" x1="105" y1="120" x2="887" y2="929" gradientUnits="userSpaceOnUse">
+    <stop offset="0" stop-color="#24294D"/><stop offset="0.56" stop-color="#191C3A"/><stop offset="1" stop-color="#10162E"/>
+  </linearGradient>
+  <linearGradient id="ivory" x1="285" y1="245" x2="698" y2="688" gradientUnits="userSpaceOnUse">
+    <stop offset="0" stop-color="#FFFCF8"/><stop offset="0.64" stop-color="#F4EEFC"/><stop offset="1" stop-color="#D9CEF6"/>
+  </linearGradient>
+  <linearGradient id="ribbon" x1="544" y1="536" x2="718" y2="766" gradientUnits="userSpaceOnUse">
+    <stop offset="0" stop-color="#FDF8FF"/><stop offset="0.5" stop-color="#E9DCF9"/><stop offset="1" stop-color="#C8B6EB"/>
+  </linearGradient>
+  <linearGradient id="paw" x1="322" y1="532" x2="440" y2="622" gradientUnits="userSpaceOnUse">
+    <stop offset="0" stop-color="#FEFBFF"/><stop offset="1" stop-color="#D8C9F1"/>
+  </linearGradient>
+  <filter id="soft" x="-12%" y="-14%" width="130%" height="138%">
+    <feDropShadow dx="0" dy="10" stdDeviation="10" flood-color="#080D21" flood-opacity="0.28"/>
+  </filter>
+</defs>
+<!-- Transparent symbol-only version -->
+
+<!-- The cream cat is the visual character: distinct ears, open dark face, tiny eyes -->
+<g filter="url(#soft)">
+  <!-- outer head and two ears, unified white silhouette -->
+  <path d="M278 560 C278 527 289 499 305 475 C300 414 314 333 347 275 C361 250 380 240 401 257 L457 316 C490 304 534 305 566 316 L622 258 C642 238 662 251 676 276 C708 335 720 412 715 473 C733 497 744 530 740 561 L716 597 H302 Z" fill="url(#ivory)"/>
+  <path d="M337 376 C345 337 353 317 371 296 L417 341 C383 352 358 367 337 376Z" fill="#CDBDEB"/>
+  <path d="M643 296 C660 317 671 343 676 376 C651 361 630 350 604 343Z" fill="#CDBDEB"/>
+  <!-- face's navy ink shape and tiny muzzle relief -->
+  <path d="M320 526 C321 456 348 412 398 389 C459 360 557 359 619 390 C671 418 696 464 700 526 C676 551 649 569 614 579 L393 580 C363 570 340 548 320 526Z" fill="#171A35"/>
+  <path d="M394 578 Q510 593 616 579" fill="none" stroke="#D9CDF7" stroke-width="10" opacity="0.50" stroke-linecap="round"/>
+  <!-- eyes & nose --><ellipse cx="435" cy="500" rx="13" ry="20" fill="#FCF9FF"/>
+  <ellipse cx="582" cy="500" rx="13" ry="20" fill="#FCF9FF"/>
+  <path d="M501 524 C506 516 517 515 523 522 C527 528 522 539 513 541 C504 539 498 532 501 524Z" fill="#F8F3FF"/>
+  <!-- cheek/whisker contours that remain separate from the bookmark -->
+  <path d="M310 496 L289 483 M310 517 L284 515 M708 497 L728 485 M706 520 L730 519" fill="none" stroke="#F6F1FC" stroke-width="17" stroke-linecap="round"/>
+</g>
+
+<!-- the collector itself: a one-piece container open at top -->
+<path d="M264 540 H757 C792 540 811 562 811 596 V769 C811 813 784 838 741 838 H281 C239 838 216 812 216 771 V603 C216 562 239 540 264 540Z" fill="#161A37" stroke="#F5EFFD" stroke-width="33" stroke-linejoin="round"/>
+<!-- interior slot: indicates storage without an extra file/folder icon -->
+<rect x="296" y="682" width="147" height="28" rx="14" fill="#CDBEEE" opacity="0.9"/>
+<!-- the integrated long bookmark, not a separate loose tag -->
+<path d="M546 560 C546 552 552 547 561 547 H713 C721 547 726 554 726 563 V765 C726 778 714 783 705 776 L637 723 L566 778 C558 785 546 779 546 766Z" fill="url(#ribbon)" stroke="#F8F2FF" stroke-width="5" stroke-linejoin="round"/>
+<path d="M565 565 L705 565" stroke="#FFFFFF" stroke-opacity="0.42" stroke-width="6" stroke-linecap="round"/>
+
+<!-- two paws over the lip: same cute proportions as tiny source icon -->
+<g filter="url(#soft)">
+  <path d="M296 568 C303 540 326 528 350 535 C363 520 393 522 402 537 C429 536 446 554 441 577 C434 610 399 623 373 607 C348 621 307 607 296 585Z" fill="url(#paw)"/>
+  <path d="M590 574 C592 548 611 536 630 540 C645 524 670 528 678 542 C701 538 719 558 715 580 C708 611 669 622 647 604 C621 620 591 607 590 574Z" fill="url(#paw)"/>
+  <path d="M370 591 Q374 604 372 611 M649 592 Q653 604 650 611" fill="none" stroke="#C7B5E7" stroke-width="5" opacity="0.53" stroke-linecap="round"/>
+</g>
+</svg>

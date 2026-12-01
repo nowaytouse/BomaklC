@@ -27,6 +27,7 @@ pub struct ScanStatus {
     pub completed: Option<u64>,
     pub total: Option<u64>,
     pub exit_code: Option<i64>,
+    pub error: Option<String>,
 }
 
 impl ScanHandle {
@@ -68,6 +69,10 @@ impl ScanHandle {
                 .and_then(|v| v["completed_targets"].as_u64()),
             total: status.as_ref().and_then(|v| v["total_targets"].as_u64()),
             exit_code,
+            error: manifest
+                .as_ref()
+                .and_then(|v| v["error"].as_str())
+                .map(str::to_owned),
         })
     }
 
@@ -88,6 +93,9 @@ impl ScanHandle {
         let targets = plan["targets"]
             .as_array()
             .context("Content target list missing")?;
+        let site_targets = plan["site_preflight"]["targets"]
+            .as_array()
+            .context("Site target list missing")?;
         ensure!(status.state == "completed", "Checking is not complete");
         if !targets.is_empty() {
             ensure!(
@@ -96,6 +104,9 @@ impl ScanHandle {
                     && status.completed == status.total,
                 "Content coverage counters are incomplete"
             );
+        }
+        if targets.is_empty() && site_targets.is_empty() && !self.db().exists() {
+            return Ok(());
         }
         let conn = Connection::open_with_flags(self.db(), OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         conn.pragma_update(None, "query_only", "ON")?;
@@ -327,6 +338,19 @@ mod tests {
         assert_eq!(state.state, "aborted");
         assert_eq!(state.completed, Some(9));
         assert!(handle.verify_complete().is_err());
+        fs::write(
+            directory.path().join("run-manifest.json"),
+            br#"{"status":"failed","error":"supervisor could not start"}"#,
+        )
+        .unwrap();
+        fs::write(
+            directory.path().join("process-exit.json"),
+            br#"{"process_exit_code":1}"#,
+        )
+        .unwrap();
+        let failed = handle.status().unwrap();
+        assert_eq!(failed.state, "failed");
+        assert_eq!(failed.error.as_deref(), Some("supervisor could not start"));
     }
 
     #[test]
@@ -390,7 +414,7 @@ mod tests {
             br#"{"scope":"content","partial":false,"targets":[],"site_preflight":{"targets":[]}}"#,
         )
         .unwrap();
-        Connection::open(handle.db()).unwrap().execute_batch("CREATE TABLE health_runs(run_id TEXT,completed INTEGER); CREATE TABLE health_checks(run_id TEXT,bookmark_id TEXT,original_url TEXT,finished_at TEXT);").unwrap();
+        // A check with no eligible site or content targets does not create a database.
         assert!(handle.verify_complete().is_ok());
         fs::write(
             directory.path().join("process-exit.json"),

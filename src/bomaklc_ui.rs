@@ -13,6 +13,7 @@ use crate::native_scan::{self, ScanHandle};
 use crate::native_sources::{self, BrowserImport};
 mod browser_marks;
 mod copy;
+mod duplicates;
 
 struct Assets;
 impl gpui::AssetSource for Assets {
@@ -32,6 +33,8 @@ struct Workspace {
     doc: Option<ReviewDocument>,
     directory: Option<tempfile::TempDir>,
     decisions: BTreeMap<usize, Decision>,
+    duplicates: duplicates::ExactDuplicates,
+    show_duplicates: bool,
     last_exported: BTreeMap<usize, Decision>,
     selected: BTreeSet<usize>,
     undo: Vec<BTreeMap<usize, Decision>>,
@@ -49,6 +52,9 @@ struct Workspace {
     scroll: gpui::UniformListScrollHandle,
     controls: BTreeMap<&'static str, gpui::FocusHandle>,
     import_cancellation: Option<crate::sync::cancellation::Cancellation>,
+    browser_picker: Option<Vec<(crate::data_types::models::BrowserInstallation, bool, bool)>>,
+    browser_picker_focus: Vec<gpui::FocusHandle>,
+    browser_picker_issues: Vec<serde_json::Value>,
 }
 
 impl Workspace {
@@ -88,6 +94,8 @@ impl Workspace {
             doc: None,
             directory: None,
             decisions: BTreeMap::new(),
+            duplicates: duplicates::ExactDuplicates::default(),
+            show_duplicates: false,
             last_exported: BTreeMap::new(),
             selected: BTreeSet::new(),
             undo: Vec::new(),
@@ -99,7 +107,7 @@ impl Workspace {
             source_details: Vec::new(),
             logo: Arc::new(Image::from_bytes(
                 ImageFormat::Png,
-                include_bytes!("../assets/branding/bookmark-bsync-cat-card-3d.png").to_vec(),
+                include_bytes!("../assets/branding/bomaklc-symbol.png").to_vec(),
             )),
             focus: cx.focus_handle().tab_stop(true),
             cursor: 0,
@@ -108,6 +116,8 @@ impl Workspace {
             scroll: gpui::UniformListScrollHandle::new(),
             controls: [
                 "import",
+                "picker-import",
+                "picker-cancel",
                 "cancel",
                 "open",
                 "sample",
@@ -115,7 +125,8 @@ impl Workspace {
                 "settings",
                 "theme",
                 "language",
-                "classic",
+                "duplicates",
+                "mark-copies",
                 "check",
                 "refresh",
                 "keep",
@@ -137,6 +148,9 @@ impl Workspace {
             .map(|id| (id, cx.focus_handle().tab_stop(true)))
             .collect(),
             import_cancellation: None,
+            browser_picker: None,
+            browser_picker_focus: Vec::new(),
+            browser_picker_issues: Vec::new(),
         };
         if let Some(doc) = doc {
             let error = workspace.message.clone();
@@ -241,7 +255,7 @@ impl Workspace {
     fn replace_action(&mut self, id: &str, window: &mut Window, cx: &mut Context<'_, Self>) {
         match id {
             "open" => self.open_html(window, cx),
-            "import" => self.import_browsers(window, cx),
+            "picker-import" => self.import_selected_browsers(cx),
             "sample" => self.sample(window, cx),
             "previous" => self.open_previous(cx),
             _ => {}
@@ -254,7 +268,10 @@ impl Workspace {
         directory: Option<tempfile::TempDir>,
         sources: Vec<native_sources::SourceRow>,
     ) {
-        let duplicates = duplicate_decisions(&doc);
+        self.duplicates = duplicates::ExactDuplicates::find(&doc);
+        self.show_duplicates = false;
+        let mut duplicates = BTreeMap::new();
+        self.duplicates.mark_copies(&doc, &mut duplicates);
         self.message = if self.prefs.language.prefers_chinese() {
             format!(
                 "已导入 {} 条书签，已标记 {} 条精确重复项。可撤销；未确定的链接默认保留。",
@@ -330,6 +347,74 @@ impl Workspace {
 
     fn import_browsers(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) {
         self.busy = true;
+        self.message = "Looking for browser installations…".into();
+        cx.spawn(async move |this, cx| {
+            let result = cx.background_spawn(async move {
+                crate::sync::collector::BookmarkCollector::discover_installations_with_report()
+            }).await;
+            let _ = this.update(cx, |this, cx| {
+                this.busy = false;
+                match result {
+                    Ok((installations, issues)) => {
+                        this.message = if issues.is_empty() { "Choose browser collections to import.".into() } else { format!("Choose browser collections; {} discovery issue(s) could not be inspected.", issues.len()) };
+                        this.browser_picker_focus = (0..installations.len() * 3).map(|_| cx.focus_handle().tab_stop(true)).collect();
+                        this.browser_picker_issues = issues;
+                        this.browser_picker = Some(installations.into_iter().map(|i| (i, false, false)).collect());
+                    }
+                    Err(error) => this.message = format!("Browser discovery failed: {error:#}"),
+                }
+                cx.notify();
+            });
+        }).detach();
+    }
+
+    fn toggle_collection(&mut self, row: usize, collection: usize, cx: &mut Context<'_, Self>) {
+        if self.prompting || self.busy {
+            return;
+        }
+        if let Some((installation, b, l)) =
+            self.browser_picker.as_mut().and_then(|p| p.get_mut(row))
+        {
+            let supports_reading = !matches!(
+                installation.kind,
+                crate::data_types::models::BrowserKind::Firefox(_)
+            );
+            match collection {
+                0 => *b = !*b,
+                1 if supports_reading => *l = !*l,
+                2 => {
+                    let selected = !(*b && (*l || !supports_reading));
+                    *b = selected;
+                    *l = selected && supports_reading;
+                }
+                _ => return,
+            }
+            cx.notify();
+        }
+    }
+
+    fn import_selected_browsers(&mut self, cx: &mut Context<'_, Self>) {
+        let Some(picker) = self.browser_picker.take() else {
+            return;
+        };
+        let bookmarks = picker
+            .iter()
+            .filter(|(_, selected, _)| *selected)
+            .map(|(i, _, _)| i.clone())
+            .collect::<Vec<_>>();
+        let reading_lists = picker
+            .iter()
+            .filter(|(_, _, selected)| *selected)
+            .map(|(i, _, _)| i.clone())
+            .collect::<Vec<_>>();
+        if bookmarks.is_empty() && reading_lists.is_empty() {
+            self.browser_picker = Some(picker);
+            self.message = "Select at least one browser collection.".into();
+            cx.notify();
+            return;
+        }
+        self.busy = true;
+        let issues = std::mem::take(&mut self.browser_picker_issues);
         self.message = "Reading browser profiles and reading lists…".into();
         let cancellation = crate::sync::cancellation::Cancellation::default();
         self.import_cancellation = Some(cancellation.clone());
@@ -338,7 +423,12 @@ impl Workspace {
             let worker_cancellation = cancellation.clone();
             let result = cx
                 .background_spawn(async move {
-                    native_sources::collect_browser_copy_cancellable(&worker_cancellation)
+                    native_sources::collect_selected_browser_copy_with_issues(
+                        bookmarks,
+                        reading_lists,
+                        issues,
+                        &worker_cancellation,
+                    )
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
@@ -474,9 +564,10 @@ impl Workspace {
                 handle.verify_complete()?;
             }
             let report = handle.report();
+            let db = handle.db();
             let doc = ReviewDocument::load(
                 &handle.input(),
-                completed.then(|| handle.db()).as_deref(),
+                (completed && db.is_file()).then_some(db.as_path()),
                 report.is_file().then_some(report.as_path()),
             )?;
             Ok(doc)
@@ -508,8 +599,12 @@ impl Workspace {
                         .doc
                         .as_ref()
                         .ok_or_else(|| anyhow::anyhow!("Original review is no longer open"))?;
-                    let mut updated =
-                        ReviewDocument::load(&original.input_path, Some(&handle.db()), None)?;
+                    let db = handle.db();
+                    let mut updated = ReviewDocument::load(
+                        &original.input_path,
+                        db.is_file().then_some(db.as_path()),
+                        None,
+                    )?;
                     anyhow::ensure!(
                         updated.input_hash == original.input_hash
                             && updated.items.len() == original.items.len()
@@ -529,6 +624,29 @@ impl Workspace {
                     }
                     Err(error) => self.message = format!("Check could not be verified: {error:#}"),
                 }
+            }
+            Ok(status) if status.state == "failed" => {
+                self.message = format!(
+                    "{}: {}",
+                    copy::tr(self.prefs.language, "检测失败", "Check failed"),
+                    status.error.unwrap_or_else(|| format!(
+                        "{} {} · {}: {}",
+                        copy::tr(self.prefs.language, "阶段", "Phase"),
+                        status.phase,
+                        copy::tr(self.prefs.language, "退出码", "Exit code"),
+                        status
+                            .exit_code
+                            .map_or_else(|| "—".into(), |v| v.to_string())
+                    ))
+                );
+            }
+            Ok(status) if status.state == "completed" => {
+                self.message = copy::tr(
+                    self.prefs.language,
+                    "已完成检测，正在等待后台进程写入最终结果。",
+                    "Checks finished; waiting for the final process receipt.",
+                )
+                .into();
             }
             Ok(status) => {
                 self.message = copy::progress(
@@ -678,6 +796,22 @@ impl Workspace {
         cx.notify();
     }
 
+    fn visible_count(&self) -> usize {
+        if self.show_duplicates {
+            self.duplicates.rows.len()
+        } else {
+            self.doc.as_ref().map_or(0, |doc| doc.items.len())
+        }
+    }
+
+    fn document_index(&self, row: usize) -> Option<usize> {
+        if self.show_duplicates {
+            self.duplicates.rows.get(row).map(|&(i, _)| i)
+        } else {
+            Some(row)
+        }
+    }
+
     fn key_down(
         &mut self,
         event: &gpui::KeyDownEvent,
@@ -708,7 +842,13 @@ impl Workspace {
         if event.keystroke.modifiers.modified() {
             return;
         }
-        let count = self.doc.as_ref().map_or(0, |d| d.items.len());
+        if self.browser_picker.is_some() {
+            if event.keystroke.key == "escape" {
+                self.action("picker-cancel", window, cx);
+            }
+            return;
+        }
+        let count = self.visible_count();
         match event.keystroke.key.as_str() {
             "up" if count > 0 => self.cursor = self.cursor.saturating_sub(1),
             "down" if count > 0 => self.cursor = (self.cursor + 1).min(count - 1),
@@ -716,7 +856,7 @@ impl Workspace {
                 let Some(id) = self
                     .doc
                     .as_ref()
-                    .and_then(|doc| doc.items.get(self.cursor))
+                    .and_then(|doc| doc.items.get(self.document_index(self.cursor)?))
                     .map(|item| item.id)
                 else {
                     return;
@@ -727,7 +867,9 @@ impl Workspace {
             }
             "a" if count > 0 => {
                 if let Some(doc) = &self.doc {
-                    self.selected = doc.items.iter().map(|i| i.id).collect();
+                    self.selected = (0..count)
+                        .filter_map(|row| doc.items.get(self.document_index(row)?).map(|i| i.id))
+                        .collect();
                 }
             }
             "k" => self.decide(Decision::Keep, cx),
@@ -753,7 +895,13 @@ impl Workspace {
             return;
         }
         match id {
-            "import" => self.request_replace("import", window, cx),
+            "import" => self.import_browsers(window, cx),
+            "picker-import" => self.request_replace("picker-import", window, cx),
+            "picker-cancel" => {
+                self.browser_picker = None;
+                self.message = "Browser import cancelled; current review is unchanged.".into();
+                cx.notify();
+            }
             "cancel" => {
                 if let Some(cancellation) = &self.import_cancellation {
                     cancellation.cancel();
@@ -769,26 +917,6 @@ impl Workspace {
                 cx.notify();
             }
             "theme" => self.theme(window, cx),
-            "classic" => {
-                self.prompting = true;
-                let answer = window.prompt(gpui::PromptLevel::Info, "Open classic settings?", Some("A separate classic window will open. Current review decisions are not transferred."), &["Cancel", "Open"], cx);
-                cx.spawn_in(window, async move |this, cx| {
-                    let confirmed = matches!(answer.await, Ok(1));
-                    let _ = this.update_in(cx, |this, _, cx| {
-                        this.prompting = false;
-                        if confirmed {
-                            this.message = match std::env::current_exe().and_then(|path| {
-                                std::process::Command::new(path).arg("--classic").spawn()
-                            }) {
-                                Ok(_) => "Classic window requested; open Settings there.".into(),
-                                Err(error) => format!("Could not open classic window: {error}"),
-                            };
-                        }
-                        cx.notify();
-                    });
-                })
-                .detach();
-            }
             "language" => {
                 self.prefs.language = match self.prefs.language {
                     LanguageChoice::System => LanguageChoice::SimplifiedChinese,
@@ -800,6 +928,28 @@ impl Workspace {
             "check" => self.check(window, cx),
             "refresh" => self.refresh(window, cx),
             "keep" => self.decide(Decision::Keep, cx),
+            "duplicates" => {
+                self.show_duplicates = !self.show_duplicates;
+                self.cursor = 0;
+                self.selected.clear();
+                self.scroll.scroll_to_item(0, gpui::ScrollStrategy::Nearest);
+                cx.notify();
+            }
+            "mark-copies" => {
+                if let Some(doc) = &self.doc {
+                    let previous = self.decisions.clone();
+                    let added = self.duplicates.mark_copies(doc, &mut self.decisions);
+                    if added > 0 {
+                        self.undo.push(previous);
+                    }
+                    self.message = if self.prefs.language.prefers_chinese() {
+                        format!("新标记 {added} 条重复副本。首次出现和手动保留项不变；导出新 HTML 后才生效。")
+                    } else {
+                        format!("Marked {added} additional copies. First occurrences and explicit keeps are unchanged. Export to apply.")
+                    };
+                    cx.notify();
+                }
+            }
             "select-dead" => {
                 let now = chrono::Utc::now();
                 if let Some(doc) = &self.doc {
@@ -886,14 +1036,6 @@ impl Workspace {
             _ => {}
         }
     }
-}
-
-fn duplicate_decisions(doc: &ReviewDocument) -> BTreeMap<usize, Decision> {
-    let mut seen = BTreeSet::new();
-    doc.items
-        .iter()
-        .filter_map(|item| (!seen.insert(item.url.as_str())).then_some((item.id, Decision::Remove)))
-        .collect()
 }
 
 fn health_label(
@@ -987,14 +1129,59 @@ impl Render for Workspace {
                 .hover(|s| s.bg(rgb(0x8baad0)))
                 .child(label)
         };
+        if let Some(picker) = &self.browser_picker {
+            let lang = self.prefs.language;
+            let chosen = picker
+                .iter()
+                .map(|(_, b, l)| usize::from(*b) + usize::from(*l))
+                .sum::<usize>();
+            let summary = if lang.prefers_chinese() {
+                format!("发现 {} 个安装位置 · 已选择 {chosen} 个来源", picker.len())
+            } else {
+                format!(
+                    "{} installations · {chosen} collections selected",
+                    picker.len()
+                )
+            };
+            return div().size_full().track_focus(&self.focus).on_key_down(cx.listener(Self::key_down)).p_5().flex().flex_col().gap_3().bg(rgb(bg)).text_color(rgb(ink))
+                .child(div().flex().items_center().gap_3().child(img(self.logo.clone()).size(px(64.))).child(div().flex().flex_col().child(div().text_2xl().font_weight(gpui::FontWeight::BOLD).child(copy::text(lang, "Choose browser sources"))).child(summary)))
+                .child(copy::tr(lang, "点图标可选中或取消该浏览器的所有可用来源，也可单选收藏夹或阅读列表。只有点“导入已选来源”才会读取。", "Click a browser icon to toggle its available collections, or choose bookmarks and reading lists separately. Nothing is read until you import."))
+                .when(!self.browser_picker_issues.is_empty(), |v| v.child(div().text_sm().text_color(rgb(muted)).child(format!("{}: {}", copy::tr(lang, "未能检查的位置", "Locations unavailable"), self.browser_picker_issues.len()))))
+                .when(picker.is_empty(), |v| v.child(copy::tr(lang, "没有发现可导入的安装位置。返回后可改为打开已导出的 HTML。", "No installations found. Go back to open an exported HTML file.")))
+                .child(div().id("browser-catalog").flex_1().min_h_0().overflow_y_scroll().children(picker.iter().enumerate().map(|(i, (install, bookmarks, reading))| {
+                    let toggle = |col: usize, checked: bool, label: &'static str| {
+                        let weak = cx.entity().downgrade();
+                        let label = copy::text(lang, label);
+                        div().id(("picker-collection", i*3+col)).role(gpui::Role::Button).aria_selected(checked)
+                            .aria_label(format!("{} · {label} · {}", install.name, copy::text(lang, if checked { "selected" } else { "not selected" })))
+                            .track_focus(&self.browser_picker_focus[i*3+col]).focus_visible(|s| s.border_2().border_color(rgb(0x3985dd)))
+                            .rounded_md().border_1().px_3().py_2().cursor_pointer().border_color(rgb(if checked {0x3985dd} else {border}))
+                            .on_click(cx.listener(move |this, _, _, cx| this.toggle_collection(i,col,cx)))
+                            .on_key_down(cx.listener(move |this, e: &gpui::KeyDownEvent, _, cx| {
+                                if matches!(e.keystroke.key.as_str(), "space"|"enter") && !e.keystroke.modifiers.modified() { this.toggle_collection(i,col,cx); cx.stop_propagation(); }
+                            }))
+                            .on_a11y_action(gpui::AccessibleAction::Click, move |_, _, cx| { let _ = weak.update(cx, |this,cx| this.toggle_collection(i,col,cx)); })
+                            .when_else(col == 2, |v| match browser_marks::asset_path(&install.name) {
+                                Some(path) => v.child(img(path).size(px(32.))),
+                                None => v.child(install.name.chars().next().unwrap_or('•').to_string()),
+                            }, |v| v.child(format!("{}  {label}", if checked {"☑"} else {"☐"})))
+                    };
+                    div().w_full().flex().items_center().gap_3().p_3().bg(rgb(panel)).border_b_1().border_color(rgb(border))
+                        .child(toggle(2, *bookmarks && (*reading || matches!(install.kind, crate::data_types::models::BrowserKind::Firefox(_))), copy::tr(lang, "所有可用来源", "All available collections")))
+                        .child(div().flex_1().min_w_0().flex().flex_col().child(install.name.clone()).child(div().truncate().text_xs().text_color(rgb(muted)).child(install.root_path.to_string_lossy().into_owned())))
+                        .child(toggle(0, *bookmarks, "Bookmarks"))
+                        .when_else(!matches!(install.kind, crate::data_types::models::BrowserKind::Firefox(_)), |v| v.child(toggle(1, *reading, "Reading list")), |v| v.child(div().text_sm().text_color(rgb(muted)).child(copy::tr(lang, "阅读列表不支持", "Reading list unsupported"))))
+                })))
+                .child(div().flex().items_center().gap_3().child(button("picker-cancel", "Back")).when_else(chosen > 0, |v| v.child(button("picker-import", "Import selected")), |v| v.child(div().text_color(rgb(muted)).child(copy::tr(lang, "请选择至少一个来源", "Select a collection to continue")))));
+        }
         let count = self.doc.as_ref().map_or(0, |d| d.items.len());
         let rows = uniform_list(
             "bookmark-list",
-            count,
+            self.visible_count(),
             cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
                 range
                     .filter_map(|index| {
-                        let item = this.doc.as_ref()?.items.get(index)?;
+                        let item = this.doc.as_ref()?.items.get(this.document_index(index)?)?;
                         let id = item.id;
                         let selected = this.selected.contains(&id);
                         let state = match this.decisions.get(&id) {
@@ -1007,7 +1194,21 @@ impl Render for Workspace {
                         } else {
                             item.title.clone()
                         };
-                        let url = item.url.clone();
+                        let url = if this.show_duplicates {
+                            let role = if this.duplicates.rows[index].1 {
+                                copy::tr(this.prefs.language, "首次出现", "First occurrence")
+                            } else {
+                                copy::tr(this.prefs.language, "重复副本", "Duplicate copy")
+                            };
+                            let folder = if item.path.is_empty() {
+                                copy::tr(this.prefs.language, "根目录", "Root").to_owned()
+                            } else {
+                                item.path.join(" / ")
+                            };
+                            format!("{role} · {folder}   —   {}", item.url)
+                        } else {
+                            item.url.clone()
+                        };
                         let health = health_label(item, chrono::Utc::now());
                         let signal = match health {
                             "Live" | "Recovered" => 0x238554,
@@ -1160,11 +1361,16 @@ impl Render for Workspace {
                 .child(button("settings", "⚙  Network settings"))
                 .child(button("theme", "◐  Toggle appearance"))
                 .child(button("language", "Language: cycle"))
-                .child(button("classic", "Open classic settings…"))
         ).child(div().flex_1().min_w_0().h_full().p_5().flex().flex_col().gap_3()
             .child(div().text_2xl().font_weight(gpui::FontWeight::BOLD).child(copy::text(self.prefs.language, "Bookmark health")))
             .child(div().text_sm().text_color(rgb(muted)).child(if self.prefs.language.prefers_chinese() { format!("{count} 条书签 · 选中 {} · 已标记 {}", self.selected.len(), self.decisions.len()) } else { format!("{count} bookmarks · {} selected · {} decisions", self.selected.len(), self.decisions.len()) }))
-            .when(self.doc.is_some(), |view| view.child(div().flex().flex_wrap().gap_2().child(button("check", "Check health")).when(self.scan.is_some(), |bar| bar.child(button("refresh", "Refresh check"))).child(button("select-dead", "Select confirmed dead")).when(!self.selected.is_empty(), |bar| bar.child(button("keep", "Keep selected")).child(button("remove", "Remove selected"))).when(!self.undo.is_empty(), |bar| bar.child(button("undo", "Undo"))).child(button("export", "Export copy…"))))
+            .when(self.doc.is_some(), |view| view.child(div().flex().flex_wrap().gap_2().child(button("duplicates", if self.show_duplicates { "All bookmarks" } else { "Exact duplicates" })).child(button("check", "Check health")).when(self.scan.is_some(), |bar| bar.child(button("refresh", "Refresh check"))).when(!self.show_duplicates, |bar| bar.child(button("select-dead", "Select confirmed dead"))).when(!self.selected.is_empty(), |bar| bar.child(button("keep", "Keep selected")).child(button("remove", "Remove selected"))).when(!self.undo.is_empty(), |bar| bar.child(button("undo", "Undo"))).child(button("export", "Export copy…"))))
+            .when(self.show_duplicates, |view| {
+                let groups = self.duplicates.groups;
+                let copies = self.duplicates.copies();
+                let label = if self.prefs.language.prefers_chinese() { format!("精确查重：{groups} 组 · {copies} 条重复副本。完整网址相同才算重复；保留首次出现。") } else { format!("Exact matches: {groups} groups · {copies} extra copies. Only identical full URLs match; the first is retained.") };
+                view.child(div().id("duplicate-summary").role(gpui::Role::Status).aria_label(label.clone()).flex().flex_wrap().gap_2().items_center().child(label).when(copies > 0, |bar| bar.child(button("mark-copies", "Mark duplicate copies"))))
+            })
             .child(div().flex().gap_2().items_center().when_some(busy_indicator, |row, indicator| row.child(indicator)).child(div().text_sm().text_color(rgb(muted)).child(copy::text(self.prefs.language, if self.message.is_empty() { "Import bookmarks or try the sample to begin." } else { &self.message }).to_owned())))
             .when(count > 0, |view| view.child(div().text_sm().text_color(rgb(muted)).child(copy::text(self.prefs.language, "Keyboard: ↑/↓ move · Space select · A select all · K keep · R remove · U undo · O open · E export"))))
             .when(self.settings, |view| view.child(div().p_3().bg(rgb(panel)).flex().flex_wrap().gap_2()
@@ -1185,10 +1391,10 @@ impl Render for Workspace {
                 .child(copy::tr(self.prefs.language, "从左侧导入浏览器或 HTML，也可以先试用示例。", "Import browsers or an HTML file on the left, or try the sample first."))
                 .child(div().text_sm().text_color(rgb(muted)).child(copy::tr(self.prefs.language, "01  导入来源      02  复核健康状态      03  导出新副本", "01  Collect sources      02  Review link health      03  Export a new copy")))))
             .when(self.doc.is_some(), |view| view.child(rows))
-            .when_some(self.doc.as_ref().and_then(|doc| doc.items.get(self.cursor)).filter(|_| !self.selected.is_empty()), |view, item| view.child(div().id("detail-strip").overflow_x_scroll().whitespace_nowrap().text_sm().text_color(rgb(muted)).child(format!("{}  ·  {}  ·  {}", item.path.join(" / "), item.title, item.url))))
+            .when_some(self.doc.as_ref().and_then(|doc| doc.items.get(self.document_index(self.cursor)?)).filter(|_| !self.selected.is_empty()), |view, item| view.child(div().id("detail-strip").overflow_x_scroll().whitespace_nowrap().text_sm().text_color(rgb(muted)).child(format!("{}  ·  {}  ·  {}", item.path.join(" / "), item.title, item.url))))
             .when(!self.source_details.is_empty(), |view| view.child(div().id("sources").max_h(px(120.)).overflow_y_scroll().text_sm().text_color(rgb(muted)).children(self.source_details.iter().enumerate().map(|(idx, source)| {
                 let zh = self.prefs.language.prefers_chinese();
-                let line = format!("{} · {} · {} · {} · {} · {}", source.browser, source.profile, crate::native_review::collection_label(zh, &source.collection), crate::native_review::source_label(zh, source.state), source.count.map(|n| n.to_string()).unwrap_or_else(|| "—".into()), source.detail);
+                let line = format!("{} · {} · {} · {} · {} · {}", source.browser, source.profile, copy::collection_label(zh, &source.collection), copy::source_label(zh, source.state), source.count.map(|n| n.to_string()).unwrap_or_else(|| "—".into()), source.detail);
                 div().id(("source-line", idx)).role(gpui::Role::ListItem).aria_label(line.clone()).flex().gap_2().items_center().when_some(browser_marks::asset_path(&source.browser), |row, path| row.child(img(path).size(px(18.)))).child(line)
             })))))
     }
@@ -1258,7 +1464,11 @@ mod tests {
         std::fs::write(&input, "<DL><DT><A HREF='https://example.test/'>first</A><DT><A HREF='https://example.test/'>second</A><DT><A HREF='https://example.test/other'>other</A></DL>").unwrap();
         let doc = ReviewDocument::load(&input, None, None).unwrap();
         assert_eq!(
-            duplicate_decisions(&doc),
+            {
+                let mut marked = BTreeMap::new();
+                duplicates::ExactDuplicates::find(&doc).mark_copies(&doc, &mut marked);
+                marked
+            },
             BTreeMap::from([(1, Decision::Remove)])
         );
     }

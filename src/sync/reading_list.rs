@@ -110,7 +110,7 @@ fn collect_installed_lists(
     )
 }
 
-fn collect_installed_lists_cancellable(
+pub(crate) fn collect_installed_lists_cancellable(
     browser_names: &str,
     installations: Vec<BrowserInstallation>,
     mut reports: Vec<serde_json::Value>,

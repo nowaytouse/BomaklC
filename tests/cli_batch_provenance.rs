@@ -260,7 +260,7 @@ async fn successive_cli_batches_preserve_sources_and_only_probe_new_targets(
     let warm_dir = root.path().join("gui-b");
     let site = read_json(warm_dir.join("health/site/health-provenance.json"))?;
     assert_eq!(site["counts"]["reused_only_targets"], 1);
-    #[cfg(all(feature = "native-gui", target_os = "macos"))]
+    #[cfg(all(feature = "gpui-ui", target_os = "macos"))]
     {
         let sha = std::process::Command::new("/usr/bin/shasum")
             .args(["-a", "256"])

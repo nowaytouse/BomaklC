@@ -132,6 +132,25 @@ pub fn create_profile_snapshot(
     profile: &BrowserProfile,
     dest_dir: &Path,
 ) -> Result<ProfileSnapshot> {
+    create_profile_snapshot_with_targets(
+        profile,
+        dest_dir,
+        &[
+            "Bookmarks",
+            "Bookmarks.bak",
+            "places.sqlite",
+            "favicons.sqlite",
+            "Local State",
+            "Preferences",
+        ],
+    )
+}
+
+pub(crate) fn create_profile_snapshot_with_targets(
+    profile: &BrowserProfile,
+    dest_dir: &Path,
+    targets: &[&str],
+) -> Result<ProfileSnapshot> {
     let snapshot_folder_name = format!("{}_{}", profile.id.replace('/', "_"), uuid::Uuid::new_v4());
     let snapshot_dir = dest_dir.join(&snapshot_folder_name);
     fs::create_dir_all(&snapshot_dir)
@@ -153,16 +172,7 @@ pub fn create_profile_snapshot(
             }
         } else if profile.path.is_dir() {
             // Copy files like Bookmarks, places.sqlite, places.sqlite-wal, Local State, etc.
-            let targets = [
-                "Bookmarks",
-                "Bookmarks.bak",
-                "places.sqlite",
-                "favicons.sqlite",
-                "Local State",
-                "Preferences",
-            ];
-
-            for entry in targets {
+            for &entry in targets {
                 let src_file = profile.path.join(entry);
                 if src_file.exists() && src_file.is_file() {
                     let dst_file = snapshot_dir.join(entry);

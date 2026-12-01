@@ -24,6 +24,29 @@ class FakeChild:
 
 
 class LaunchTest(unittest.TestCase):
+    def test_unreachable_proxy_explains_how_to_recover_and_never_falls_back(self):
+        with patch.object(scan.socket, "create_connection", side_effect=ConnectionRefusedError) as connect:
+            with self.assertRaisesRegex(RuntimeError, r"127\.0\.0\.1:6152.*choose Direct"):
+                scan.validate_proxy("http://127.0.0.1:6152")
+            connect.assert_called_once_with(("127.0.0.1", 6152), timeout=2)
+
+    def test_write_new_publishes_complete_json_exclusively(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            target = Path(temporary) / "manifest.json"
+            original_dump = scan.json.dump
+
+            def check_visibility(value, output, **kwargs):
+                self.assertFalse(target.exists())
+                return original_dump(value, output, **kwargs)
+
+            with patch.object(scan.json, "dump", side_effect=check_visibility):
+                scan.write_new(target, {"status": "starting"})
+            self.assertEqual(scan.json.loads(target.read_text()), {"status": "starting"})
+            with self.assertRaises(FileExistsError):
+                scan.write_new(target, {"status": "other"})
+            self.assertEqual(scan.json.loads(target.read_text()), {"status": "starting"})
+            self.assertEqual(list(Path(temporary).iterdir()), [target])
+
     def prepare(self, batch):
         batch.mkdir()
         files = scan.paths(batch)
@@ -202,6 +225,26 @@ class LaunchTest(unittest.TestCase):
             popen.assert_called_once()
             self.assertEqual(scan.json.loads(files["receipt"].read_text())["process_exit_code"], 7)
             self.assertEqual(scan.json.loads(files["manifest"].read_text())["status"], "failed")
+
+    def test_receipt_is_not_visible_until_json_is_complete(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            batch = Path(temporary) / "fresh-batch"
+            files = self.prepare(batch)
+            with patch.object(scan.subprocess, "run"), contextlib.redirect_stdout(io.StringIO()):
+                scan.launch(batch, scan.digest(files["binary"]), scan.digest(files["input"]), None)
+            original_dump = scan.json.dump
+
+            def check_visibility(value, output, **kwargs):
+                if "recorded_at" in value:
+                    self.assertFalse(files["receipt"].exists())
+                return original_dump(value, output, **kwargs)
+
+            with patch.object(scan.json, "dump", side_effect=check_visibility), \
+                    patch.object(scan, "competing_scans", return_value=[]), \
+                    patch.object(scan.subprocess, "Popen", return_value=FakeChild()), \
+                    patch.object(scan, "remove_service"):
+                self.assertEqual(scan.worker(batch), 7)
+            self.assertEqual(scan.json.loads(files["receipt"].read_text())["process_exit_code"], 7)
 
     def test_changed_input_never_starts_child(self):
         with tempfile.TemporaryDirectory(dir=SCRIPT.parents[1]) as temporary:
