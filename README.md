@@ -117,7 +117,9 @@ On macOS, run `bash packaging/macos/build-app.sh` from the repository to build a
 
 BomaklC uses a GPUI bookmark list with written health and decision labels. Green means current reachable evidence, red means current confirmed-dead evidence, amber means uncertainty or rechecking is needed, and gray means untested. Health and removal are independent. The window and app icon use the transparent cat-and-bookmark symbol.
 
-**Import browsers** discovers installation locations without importing their contents. Nothing is selected by default. Choose bookmarks or reading lists for each installation, then **Import selected sources**. Unsupported reading lists are labeled separately. **Exact duplicates** shows the first entry, each additional copy and its folder. Only identical full URLs match; differences in query strings and fragments are preserved. Review or undo the proposed removals before exporting.
+**Import browsers** discovers installation locations without importing their contents. Nothing is selected by default. Choose bookmarks or reading lists for each installation, then **Import selected sources**. Unsupported reading lists are labeled separately.
+
+**Exact duplicates** groups copies by identical full URL, including query and fragment. Import does not mark any copy for removal. Pick one per group: first, random, shortest or longest bookmark-folder path, or a copy from a particular bookmark folder. Path length is measured in characters; ties and multiple copies in one folder use the first occurrence. A missing folder leaves the group unselected. **Invert selection** affects only the duplicate list. Choose **Keep only the picked copy…** to preview how many will be kept, removed or skipped. Groups with no pick, multiple picks, or another explicitly kept copy are left alone. Confirmed marks can be undone as one batch; only exporting a new HTML copy excludes entries.
 
 ```bash
 cargo run --features gpui-ui --bin bomaklc -- \

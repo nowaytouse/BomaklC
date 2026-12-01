@@ -13,7 +13,9 @@ use crate::native_scan::{self, ScanHandle};
 use crate::native_sources::{self, BrowserImport};
 mod browser_marks;
 mod copy;
+mod duplicate_review;
 mod duplicates;
+mod folder_chooser;
 mod list_selection;
 mod source_selection;
 
@@ -35,8 +37,10 @@ struct Workspace {
     doc: Option<ReviewDocument>,
     directory: Option<tempfile::TempDir>,
     decisions: BTreeMap<usize, Decision>,
+    marked_removals: usize,
     duplicates: duplicates::ExactDuplicates,
     show_duplicates: bool,
+    folder_chooser: Option<folder_chooser::FolderChooser>,
     last_exported: BTreeMap<usize, Decision>,
     selected: BTreeSet<usize>,
     selection_range: list_selection::RangeSelection,
@@ -101,8 +105,10 @@ impl Workspace {
             doc: None,
             directory: None,
             decisions: BTreeMap::new(),
+            marked_removals: 0,
             duplicates: duplicates::ExactDuplicates::default(),
             show_duplicates: false,
+            folder_chooser: None,
             last_exported: BTreeMap::new(),
             selected: BTreeSet::new(),
             selection_range: Default::default(),
@@ -143,7 +149,13 @@ impl Workspace {
                 "duplicates",
                 "list-all",
                 "list-none",
-                "mark-copies",
+                "dup-first",
+                "dup-random",
+                "dup-short",
+                "dup-long",
+                "dup-folder",
+                "dup-invert",
+                "dup-keep-only",
                 "check",
                 "refresh",
                 "keep",
@@ -288,30 +300,27 @@ impl Workspace {
     ) {
         self.duplicates = duplicates::ExactDuplicates::find(&doc);
         self.show_duplicates = false;
-        let mut duplicates = BTreeMap::new();
-        self.duplicates.mark_copies(&doc, &mut duplicates);
+        self.folder_chooser = None;
+        let groups = self.duplicates.groups;
         self.message = if self.prefs.language.prefers_chinese() {
             format!(
-                "已导入 {} 条书签，已标记 {} 条精确重复项。可撤销；未确定的链接默认保留。",
-                doc.items.len(),
-                duplicates.len()
+                "已导入 {} 条书签，找到 {groups} 组精确重复。打开「精确查重」选择要保留的副本；尚未标记移除。",
+                doc.items.len()
             )
         } else {
-            format!("{} bookmarks loaded · {} exact duplicates marked. Undo is available; uncertain links are kept.", doc.items.len(), duplicates.len())
+            format!("{} bookmarks loaded · {groups} exact-match groups. Open Exact duplicates to choose copies to keep. Nothing marked for removal.", doc.items.len())
         };
         self.doc = Some(doc);
         self.directory = directory;
         self.source_details = sources;
-        self.decisions = duplicates;
+        self.decisions.clear();
+        self.marked_removals = 0;
         self.last_exported.clear();
         self.selected.clear();
         self.selection_range.reset();
         self.drag = None;
         self.suppress_drag_click = false;
         self.undo.clear();
-        if !self.decisions.is_empty() {
-            self.undo.push(BTreeMap::new());
-        }
         self.scan = None;
         self.cursor = 0;
     }
@@ -796,8 +805,22 @@ impl Workspace {
         for id in &self.selected {
             self.decisions.insert(*id, decision);
         }
-        self.message = format!("Updated {} selected bookmarks", self.selected.len());
+        self.update_mark_counts();
+        let n = self.selected.len();
+        self.message = if self.prefs.language.prefers_chinese() {
+            format!("已更新 {n} 条所选书签的标记。")
+        } else {
+            format!("Updated marks for {n} selected bookmarks.")
+        };
         cx.notify();
+    }
+
+    fn update_mark_counts(&mut self) {
+        self.marked_removals = self
+            .decisions
+            .values()
+            .filter(|&&d| d == Decision::Remove)
+            .count();
     }
 
     fn export(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
@@ -1032,11 +1055,7 @@ impl Workspace {
             "escape" if count > 0 => self.select_visible(false),
             "k" => self.decide(Decision::Keep, cx),
             "r" => self.decide(Decision::Remove, cx),
-            "u" => {
-                if let Some(previous) = self.undo.pop() {
-                    self.decisions = previous;
-                }
-            }
+            "u" => self.action("undo", window, cx),
             "o" => self.request_replace("open", window, cx),
             "e" => self.export(window, cx),
             _ => return,
@@ -1113,20 +1132,11 @@ impl Workspace {
                 self.scroll.scroll_to_item(0, gpui::ScrollStrategy::Nearest);
                 cx.notify();
             }
-            "mark-copies" => {
-                if let Some(doc) = &self.doc {
-                    let previous = self.decisions.clone();
-                    let added = self.duplicates.mark_copies(doc, &mut self.decisions);
-                    if added > 0 {
-                        self.undo.push(previous);
-                    }
-                    self.message = if self.prefs.language.prefers_chinese() {
-                        format!("新标记 {added} 条重复副本。首次出现和手动保留项不变；导出新 HTML 后才生效。")
-                    } else {
-                        format!("Marked {added} additional copies. First occurrences and explicit keeps are unchanged. Export to apply.")
-                    };
-                    cx.notify();
-                }
+            "dup-first" | "dup-random" | "dup-short" | "dup-long" | "dup-folder" | "dup-invert"
+            | "dup-keep-only"
+                if self.show_duplicates =>
+            {
+                self.duplicate_action(id, window, cx)
             }
             "select-dead" => {
                 self.selection_range.reset();
@@ -1156,6 +1166,13 @@ impl Workspace {
             "undo" => {
                 if let Some(previous) = self.undo.pop() {
                     self.decisions = previous;
+                    self.update_mark_counts();
+                    self.message = copy::tr(
+                        self.prefs.language,
+                        "已撤销上一次标记；当前勾选不变。",
+                        "Last marks undone; your selection is unchanged.",
+                    )
+                    .into();
                     cx.notify();
                 }
             }
@@ -1247,6 +1264,9 @@ fn health_label(
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        if let Some(chooser) = &self.folder_chooser {
+            return self.render_folder_chooser(chooser, window, cx);
+        }
         let dark = match self.prefs.theme {
             ThemeChoice::Dark => true,
             ThemeChoice::Light => false,
@@ -1380,15 +1400,15 @@ impl Render for Workspace {
         let count = self.doc.as_ref().map_or(0, |d| d.items.len());
         let visible = self.visible_count();
         let selected = self.selected.len();
+        let removed = self.marked_removals;
+        let kept = self.decisions.len() - removed;
         let summary = if self.prefs.language.prefers_chinese() {
             format!(
-                "共 {count} 条书签 · 当前列表选中 {selected}/{visible} · 已标记 {}",
-                self.decisions.len()
+                "共 {count} 条书签 · 当前勾选 {selected}/{visible} · 标记保留 {kept} · 标记移除 {removed}"
             )
         } else {
             format!(
-                "{count} bookmarks · {selected} of {visible} in this list selected · {} decisions",
-                self.decisions.len()
+                "{count} bookmarks · {selected}/{visible} picked · {kept} marked to keep · {removed} marked to remove"
             )
         };
         let list_has_focus = self.list_focus.is_focused(window);
@@ -1411,18 +1431,23 @@ impl Render for Workspace {
                         } else {
                             item.title.clone()
                         };
-                        let url = if this.show_duplicates {
-                            let role = if this.duplicates.rows[index].1 {
-                                copy::tr(this.prefs.language, "首次出现", "First occurrence")
+                        let group = this
+                            .show_duplicates
+                            .then(|| this.duplicates.row_info[index]);
+                        let group_label = group.map(|row| {
+                            if this.prefs.language.prefers_chinese() {
+                                format!("第 {} 组", row.group)
                             } else {
-                                copy::tr(this.prefs.language, "重复副本", "Duplicate copy")
-                            };
+                                format!("Group {}", row.group)
+                            }
+                        });
+                        let url = if group.is_some() {
                             let folder = if item.path.is_empty() {
                                 copy::tr(this.prefs.language, "根目录", "Root").to_owned()
                             } else {
                                 item.path.join(" / ")
                             };
-                            format!("{role} · {folder}   —   {}", item.url)
+                            format!("{folder}   ·   {}", item.url)
                         } else {
                             item.url.clone()
                         };
@@ -1464,8 +1489,13 @@ impl Render for Workspace {
                             div()
                                 .id(("row", id))
                                 .role(gpui::Role::CheckBox)
-                                .aria_description(if this.show_duplicates {
-                                    url.clone()
+                                .aria_description(if let Some(g) = group {
+                                    format!(
+                                        "{} · {} / {} · {url}",
+                                        group_label.as_deref().unwrap_or_default(),
+                                        g.ordinal,
+                                        g.size
+                                    )
                                 } else {
                                     format!("{}   {}", item.path.join(" / "), item.url)
                                 })
@@ -1501,6 +1531,9 @@ impl Render for Workspace {
                                 .items_center()
                                 .gap_3()
                                 .border_b_1()
+                                .when(group.is_some_and(|g| g.ordinal == 1), |row| {
+                                    row.border_t_2()
+                                })
                                 .border_color(rgb(if index == this.cursor {
                                     0x3985dd
                                 } else {
@@ -1511,6 +1544,12 @@ impl Render for Workspace {
                                         0x334760
                                     } else {
                                         0xe0edff
+                                    }
+                                } else if group.is_some_and(|g| g.group % 2 == 0) {
+                                    if dark {
+                                        0x242e3b
+                                    } else {
+                                        0xf0f5fa
                                     }
                                 } else {
                                     panel
@@ -1555,6 +1594,27 @@ impl Render for Workspace {
                                         );
                                     },
                                 ))
+                                .when_some(group, |v, g| {
+                                    v.child(
+                                        div()
+                                            .w(px(65.))
+                                            .flex_shrink_0()
+                                            .flex()
+                                            .flex_col()
+                                            .child(
+                                                div()
+                                                    .text_sm()
+                                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                    .child(group_label.unwrap_or_default()),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .text_color(rgb(muted))
+                                                    .child(format!("{} / {}", g.ordinal, g.size)),
+                                            ),
+                                    )
+                                })
                                 .child(if selected { "☑" } else { "☐" })
                                 .child(
                                     div()
@@ -1634,20 +1694,24 @@ impl Render for Workspace {
                 .child(button("theme", "◐  Toggle appearance"))
                 .child(button("language", "Language: cycle"))
         ).child(div().flex_1().min_w_0().h_full().p_5().flex().flex_col().gap_3()
-            .child(div().text_2xl().font_weight(gpui::FontWeight::BOLD).child(copy::text(self.prefs.language, "Bookmark health")))
+            .child(div().text_2xl().font_weight(gpui::FontWeight::BOLD).child(copy::text(self.prefs.language, if self.show_duplicates { "Exact duplicate review" } else { "Bookmark health" })))
             .child(div().id("review-counts").role(gpui::Role::Status).aria_label(summary.clone()).text_sm().text_color(rgb(muted)).child(summary))
-.when(self.doc.is_some(), |view| view.child(div().flex().flex_wrap().gap_2().child(button("duplicates", if self.show_duplicates { "All bookmarks" } else { "Exact duplicates" })).child(button("check", "Check health")).when(self.scan.is_some(), |bar| bar.child(button("refresh", "Refresh check"))).when(!self.show_duplicates, |bar| bar.child(button("select-dead", "Select confirmed dead"))).when(!self.undo.is_empty(), |bar| bar.child(button("undo", "Undo"))).child(button("export", "Export copy…"))))
+.when(self.doc.is_some(), |view| view.child(div().flex().flex_wrap().gap_2().child(button("duplicates", if self.show_duplicates { "All bookmarks" } else { "Exact duplicates" })).when(!self.show_duplicates, |bar| bar.child(button("check", "Check health")).when(self.scan.is_some(), |b| b.child(button("refresh", "Refresh check"))).child(button("select-dead", "Select confirmed dead"))).when(!self.undo.is_empty(), |bar| bar.child(button("undo", "Undo"))).child(button("export", "Export copy…"))))
             .when(self.show_duplicates, |view| {
                 let groups = self.duplicates.groups;
                 let copies = self.duplicates.copies();
-                let label = if self.prefs.language.prefers_chinese() { format!("精确查重：{groups} 组 · {copies} 条重复副本。完整网址相同才算重复；保留首次出现。") } else { format!("Exact matches: {groups} groups · {copies} extra copies. Only identical full URLs match; the first is retained.") };
-                view.child(div().id("duplicate-summary").role(gpui::Role::Status).aria_label(label.clone()).flex().flex_wrap().gap_2().items_center().child(label).when(copies > 0, |bar| bar.child(button("mark-copies", "Mark duplicate copies"))))
+                let label = if self.prefs.language.prefers_chinese() { format!("{groups} 组相同网址 · {copies} 条额外副本") } else { format!("{groups} exact URL groups · {copies} extra copies") };
+                view.child(div().id("duplicate-summary").role(gpui::Role::Status).aria_label(label.clone()).child(label))
+                    .when(groups > 0, |v| v.child(div().flex().flex_wrap().gap_2().items_center().child(copy::tr(self.prefs.language,"每组勾选一条","Pick one per group"))
+                        .child(button("dup-first","First occurrence")).child(button("dup-random","Random copy"))
+                        .child(button("dup-short","Shortest folder path")).child(button("dup-long","Longest folder path")).child(button("dup-folder","From folder…"))))
             })
             .child(div().flex().gap_2().items_center().when_some(busy_indicator, |row, indicator| row.child(indicator)).child(div().text_sm().text_color(rgb(muted)).child(copy::text(self.prefs.language, if self.message.is_empty() { "Import bookmarks or try the sample to begin." } else { &self.message }).to_owned())))
             .when(visible > 0, |view| view.child(div().flex().items_center().flex_wrap().gap_2()
                 .child(button("list-all", if self.show_duplicates { "Select duplicate list" } else { "Select all bookmarks" }))
                 .child(button("list-none", "Deselect all"))
-                .child(div().text_sm().text_color(rgb(muted)).child(copy::text(self.prefs.language, "Click to pick · drag across rows to select or clear · Shift + arrows for a range")))))
+                .when_else(self.show_duplicates, |bar| bar.child(button("dup-invert","Invert selection")).child(button("dup-keep-only","Keep only the picked copy…")),
+                    |bar| bar.child(div().text_sm().text_color(rgb(muted)).child(copy::text(self.prefs.language, "Click to pick · drag across rows to select or clear · Shift + arrows for a range"))))))
             .when(self.settings, |view| view.child(div().p_3().bg(rgb(panel)).flex().flex_wrap().gap_2()
                 .child(button("route", "Route: toggle direct/proxy"))
                 .child(button("host", "Proxy host: toggle"))
@@ -1739,7 +1803,7 @@ pub fn start(
 mod tests {
     use super::*;
     #[test]
-    fn exact_duplicates_mark_only_later_occurrences() {
+    fn keep_first_rule_marks_only_later_occurrences_for_removal() {
         let dir = tempfile::tempdir().unwrap();
         let input = dir.path().join("bookmarks.html");
         std::fs::write(&input, "<DL><DT><A HREF='https://example.test/'>first</A><DT><A HREF='https://example.test/'>second</A><DT><A HREF='https://example.test/other'>other</A></DL>").unwrap();
@@ -1747,10 +1811,17 @@ mod tests {
         assert_eq!(
             {
                 let mut marked = BTreeMap::new();
-                duplicates::ExactDuplicates::find(&doc).mark_copies(&doc, &mut marked);
+                let duplicates = duplicates::ExactDuplicates::find(&doc);
+                duplicates
+                    .keep_only_plan(
+                        &doc,
+                        &duplicates.choose(&doc, &duplicates::DuplicateRule::First),
+                        &marked,
+                    )
+                    .apply(&mut marked);
                 marked
             },
-            BTreeMap::from([(1, Decision::Remove)])
+            BTreeMap::from([(0, Decision::Keep), (1, Decision::Remove)])
         );
     }
 
