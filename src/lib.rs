@@ -13,6 +13,8 @@
     )
 )]
 
+#[cfg(feature = "gpui-ui")]
+pub mod bomaklc_ui;
 pub mod browser_utils;
 pub mod browsers;
 pub mod chromium_sync;

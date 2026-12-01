@@ -55,9 +55,12 @@ mod tests {
                 entries["title"].as_str().unwrap()
             );
         }
+        for zh in [false, true] {
+            assert_eq!(entry_copy(zh).unwrap().title.as_ref(), "BomaklC");
+        }
         assert_ne!(
-            entry_copy(false).unwrap().title,
-            entry_copy(true).unwrap().title
+            entry_copy(false).unwrap().import_html,
+            entry_copy(true).unwrap().import_html
         );
     }
 }

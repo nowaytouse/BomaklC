@@ -117,6 +117,17 @@ pub enum DnsStrategy {
     AliDnsFirst,
 }
 
+/// Conservative limits for newly started checks.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ScanScheduling {
+    /// At most two concurrent checks.
+    #[default]
+    Conservative,
+    /// At most one concurrent check.
+    ExtraGentle,
+}
+
 /// Relative width of the list and evidence inspector.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -173,6 +184,8 @@ pub struct NetworkSettings {
     pub dns_strategy: DnsStrategy,
     /// Try the other DoH provider when the primary provider temporarily fails.
     pub dns_fallback_on_error: bool,
+    /// Scheduling applied to new check batches.
+    pub scheduling: ScanScheduling,
 }
 
 impl Default for NetworkSettings {
@@ -184,6 +197,7 @@ impl Default for NetworkSettings {
             timeout_secs: 10,
             dns_strategy: DnsStrategy::Automatic,
             dns_fallback_on_error: true,
+            scheduling: ScanScheduling::Conservative,
         }
     }
 }
@@ -594,6 +608,25 @@ mod tests {
         assert_eq!(preferences.language, LanguageChoice::System);
         assert_eq!(preferences.accent, AccentChoice::Blue);
         assert_eq!(preferences.network, NetworkSettings::default());
+    }
+
+    #[test]
+    fn scheduling_defaults_and_round_trips() {
+        let old: NativePreferences =
+            serde_json::from_str(r#"{"network":{"timeout_secs":30}}"#).unwrap();
+        assert_eq!(old.network.scheduling, ScanScheduling::Conservative);
+        let mut updated = old;
+        updated.network.scheduling = ScanScheduling::ExtraGentle;
+        let directory = tempfile::tempdir().unwrap();
+        let store = PreferencesStore {
+            path: directory.path().join("settings.json"),
+        };
+        store.save(&updated).unwrap();
+        assert_eq!(store.load().preferences, updated);
+        assert!(
+            serde_json::from_str::<NativePreferences>(r#"{"network":{"scheduling":"fast"}}"#)
+                .is_err()
+        );
     }
 
     #[test]

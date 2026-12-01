@@ -50,6 +50,30 @@ class LaunchTest(unittest.TestCase):
         proxy = scan.command(files, "http://localhost:6152")
         self.assertEqual(proxy[proxy.index("--proxy") + 1], "http://localhost:6152")
         self.assertEqual(proxy[proxy.index("--timeout") + 1], "10")
+        gentle = scan.command(files, None, scheduling="extra_gentle")
+        self.assertEqual(gentle[gentle.index("--concurrency") + 1], "1")
+        self.assertIn("--slow", gentle)
+        with self.assertRaisesRegex(RuntimeError, "scheduling"):
+            scan.command(files, None, scheduling="fast")
+
+    def test_scheduling_is_snapshotted_and_invalid_values_never_start(self):
+        with tempfile.TemporaryDirectory(dir=SCRIPT.parents[1]) as temporary:
+            batch = Path(temporary) / "fresh-batch"
+            files = self.prepare(batch)
+            binary_hash, input_hash = scan.digest(files["binary"]), scan.digest(files["input"])
+            with self.assertRaisesRegex(RuntimeError, "scheduling"):
+                scan.launch(batch, binary_hash, input_hash, None, scheduling="fast")
+            self.assertFalse(files["request"].exists())
+            with patch.object(scan.subprocess, "run"), contextlib.redirect_stdout(io.StringIO()):
+                scan.launch(batch, binary_hash, input_hash, None, scheduling="extra_gentle")
+            request = scan.json.loads(files["request"].read_text())
+            self.assertEqual(request["scheduling"], "extra_gentle")
+            request["scheduling"] = "fast"
+            files["request"].write_text(scan.json.dumps(request))
+            with patch.object(scan.subprocess, "Popen") as popen, patch.object(scan, "remove_service"):
+                self.assertEqual(scan.worker(batch), 1)
+            popen.assert_not_called()
+            self.assertIn("scheduling", scan.json.loads(files["manifest"].read_text())["error"])
 
     def test_direct_verify_is_read_only_and_does_not_test_a_proxy(self):
         with tempfile.TemporaryDirectory(dir=SCRIPT.parents[1]) as temporary:
@@ -83,7 +107,7 @@ class LaunchTest(unittest.TestCase):
             with patch.object(scan.subprocess, "run"):
                 with contextlib.redirect_stdout(io.StringIO()):
                     scan.launch(batch, scan.digest(files["binary"]), scan.digest(files["input"]),
-                                None, 30, files["dns_policy"], dns_hash, remember_green=True)
+                                None, 30, files["dns_policy"], dns_hash, remember_green=True, scheduling="extra_gentle")
             request = scan.json.loads(files["request"].read_text())
             self.assertEqual(request["dns_policy_sha256"], dns_hash)
             with patch.object(scan, "validate_proxy") as proxy, patch.object(scan, "competing_scans", return_value=[]), \
@@ -95,11 +119,14 @@ class LaunchTest(unittest.TestCase):
             self.assertEqual(executed[executed.index("--green-memory") + 1], str(batch.parent / "green-memory-v1.sqlite"))
             self.assertEqual(executed[executed.index("--history-db") + 1], str(files["db"]))
             self.assertEqual(executed[executed.index("--timeout") + 1], "30")
+            self.assertEqual(executed[executed.index("--concurrency") + 1], "1")
+            self.assertIn("--slow", executed)
             self.assertNotIn("--proxy", executed)
             manifest = scan.json.loads(files["manifest"].read_text())
             self.assertEqual(manifest["network"]["dns_policy_sha256"], dns_hash)
             self.assertEqual(manifest["network"]["route"], "direct")
             self.assertEqual(manifest["network"]["timeout_secs"], 30)
+            self.assertEqual(manifest["network"]["scheduling"], "extra_gentle")
             self.assertIsNone(manifest["deadline_at"])
 
     def test_changed_dns_policy_never_starts_child(self):

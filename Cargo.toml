@@ -1,15 +1,20 @@
 [package]
-name = "browser-bookmark-sync"
-version = "0.1.0"
+name = "bomaklc"
+version = "0.2.0"
 edition = "2021"
 rust-version = "1.100"
-authors = ["Browser Sync Team"]
+authors = ["BomaklC contributors"]
 description = "Collect, deduplicate, and health-check browser bookmarks safely"
 default-run = "browser-bookmark-sync"
 autobins = false
 
 [features]
 native-gui = ["dep:eframe", "dep:rfd"]
+gpui-ui = ["native-gui", "dep:gpui", "dep:gpui_platform"]
+
+[lib]
+# Preserve the Rust library interface for existing callers.
+name = "browser_bookmark_sync"
 
 [dependencies]
 # CLI framework (latest)
@@ -60,6 +65,8 @@ tempfile = "3.27.0"
 # Native review window; no browser engine or local web server.
 eframe = { version = "=0.37.0", optional = true, default-features = false, features = ["default_fonts", "glow", "accesskit", "wayland", "x11"] }
 rfd = { version = "=0.18.0", optional = true }
+gpui = { package = "gpui-fast", version = "=0.1.16", optional = true }
+gpui_platform = { package = "gpui-fast-platform", version = "=0.1.16", features = ["font-kit", "x11", "wayland", "runtime_shaders"], optional = true }
 
 # SQLite for Firefox-based browsers (latest)
 rusqlite = { version = "0.43.0", features = ["backup", "bundled"] }
@@ -96,6 +103,11 @@ path = "src/tests/integration_test.rs"
 [[bin]]
 name = "browser-bookmark-sync"
 path = "src/main.rs"
+
+[[bin]]
+name = "bomaklc"
+path = "src/bin/bomaklc.rs"
+required-features = ["gpui-ui"]
 
 [[bin]]
 name = "bookmark-review"

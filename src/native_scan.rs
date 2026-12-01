@@ -235,6 +235,11 @@ pub fn begin(
                 .arg(&binary_hash)
                 .arg("--timeout")
                 .arg(network.timeout_secs.to_string())
+                .arg("--scheduling")
+                .arg(match network.scheduling {
+                    crate::native_preferences::ScanScheduling::Conservative => "conservative",
+                    crate::native_preferences::ScanScheduling::ExtraGentle => "extra_gentle",
+                })
                 .arg("--dns-policy")
                 .arg(&dns_policy)
                 .arg("--dns-policy-sha256")

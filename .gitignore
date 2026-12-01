@@ -1,6 +1,8 @@
 # Rust
 /target/
 /Bookmark Cleaner.app/
+/BomaklC.app/
+/src/bin/hack-browser-data
 **/*.rs.bk
 rustc-ice-*.txt
 *.pdb
@@ -37,5 +39,3 @@ append_tests.py
 src/bin/quick_complete.rs
 major_sites.json
 .agents
-
-/src/bin/hack-browser-data

@@ -6,7 +6,7 @@ use crate::native_groups::{self, BookmarkGroup, GroupRow};
 use crate::native_preferences::{
     AccentChoice, DisplayDensity, DnsStrategy, FontChoice, GroupChoice, LanguageChoice,
     LayoutChoice, NativePreferences, NetworkRoute, NetworkSettings, PreferencesStore, ProxyHost,
-    ThemeChoice,
+    ScanScheduling, ThemeChoice,
 };
 use crate::native_scan::{self, ScanHandle, ScanStatus};
 use crate::native_sources::{self, BrowserImport, SourceRow, SourceState};
@@ -78,7 +78,7 @@ pub fn start(
     entry_copy(true)?;
     let icon = crate::native_brand::window_icon().map_err(anyhow::Error::msg)?;
     eframe::run_native(
-        "Bookmark Cleaner",
+        "BomaklC",
         eframe::NativeOptions {
             viewport: egui::ViewportBuilder::default()
                 .with_icon(icon)
@@ -112,7 +112,7 @@ pub fn start(
             Ok(Box::new(app))
         }),
     )
-    .map_err(|error| anyhow::anyhow!("Could not start Bookmark Cleaner: {error}"))
+    .map_err(|error| anyhow::anyhow!("Could not start BomaklC: {error}"))
 }
 
 fn install_chinese_font(ctx: &egui::Context) {
@@ -443,7 +443,7 @@ impl ReviewApp {
     }
 
     fn developer_flags(&self) -> Option<String> {
-        self.preferences.developer_mode.then(|| format!("DEV · grouping={:?} · filtered={} · selected={} · flags: --slow --scope content --concurrency 2 --timeout {} --secondary curl --limit 0 {}", self.grouping, self.filtered.len(), self.selected.len(), self.preferences.network.timeout_secs, if self.preferences.network.route == NetworkRoute::Direct { "(direct)" } else { "--proxy (local)" }))
+        self.preferences.developer_mode.then(|| format!("DEV · grouping={:?} · filtered={} · selected={} · flags: --slow --scope content --concurrency {} --timeout {} --secondary curl --limit 0 {}", self.grouping, self.filtered.len(), self.selected.len(), if self.preferences.network.scheduling == ScanScheduling::ExtraGentle { 1 } else { 2 }, self.preferences.network.timeout_secs, if self.preferences.network.route == NetworkRoute::Direct { "(direct)" } else { "--proxy (local)" }))
     }
 
     fn load(&mut self, path: PathBuf) {
@@ -2359,7 +2359,11 @@ impl ReviewApp {
                         tr(zh, "两家服务都需独立确认“域名不存在”（NXDOMAIN）。一次查询失败或一次否定都不会触发删除。", "Both providers must independently confirm that the domain does not exist (NXDOMAIN). One failed query or one negative answer never triggers removal.")
                     });
                     ui.separator();
-                    ui.small(tr(zh, "保守检测：并发 2 · 慢速限流 · curl 复核 · 全量检查。401/403/429、TLS、DNS 和代理临时错误均保留待复核。", "Conservative checks: concurrency 2, slow rate limits, curl confirmation, no target limit. Protected responses and temporary TLS, DNS or proxy errors remain for review."));
+                    ui.strong(tr(zh, "检测节奏", "Check scheduling"));
+                    ui.radio_value(&mut draft.network.scheduling, ScanScheduling::Conservative, tr(zh, "保守（最多并发 2）", "Conservative (up to 2 concurrent)"));
+                    ui.radio_value(&mut draft.network.scheduling, ScanScheduling::ExtraGentle, tr(zh, "更温和（最多并发 1）", "Extra gentle (up to 1 concurrent)"));
+                    ui.small(tr(zh, "仅影响新检测；两档均使用慢速限流并遵守服务器等待要求。", "Applies to new checks; both use slow rate limits and respect server retry delays."));
+                    ui.small(tr(zh, "curl 复核 · 全量检查。401/403/429、TLS、DNS 和代理临时错误均保留待复核。", "Curl confirmation, no target limit. Protected responses and temporary TLS, DNS or proxy errors remain for review."));
                 }
                 3 => {
                     ui.checkbox(&mut draft.developer_mode,tr(zh,"开启开发者模式","Enable developer mode"));
@@ -2367,11 +2371,11 @@ impl ReviewApp {
                     ui.small(tr(zh,"仅影响显示，不允许写入浏览器，也不放宽清理规则。保存设置后生效。","Display only. It does not enable browser writes or weaken cleanup rules. Save settings to apply."));
                 }
                 _ => {
-                    ui.horizontal(|ui| { app_mark(ui,72.0); ui.vertical(|ui| { ui.heading("Bookmark Cleaner"); ui.label(tr(zh,"为值得保留的链接留出空间","Make room for the links worth keeping")); }); });
+                    ui.horizontal(|ui| { app_mark(ui,72.0); ui.vertical(|ui| { ui.heading("BomaklC"); ui.label(tr(zh,"为值得保留的链接留出空间","Make room for the links worth keeping")); }); });
                     ui.label(format!("{} {}", tr(zh, "版本", "Version"), env!("CARGO_PKG_VERSION")));
                     ui.label(tr(zh, "整理重复与失效链接，导出一个新的整合书签文件。", "Clean duplicate and dead links, then export one consolidated bookmark file."));
                     ui.label(tr(zh, "Rust 原生桌面界面 · 本地处理", "Native Rust desktop interface · Local processing"));
-                    ui.hyperlink_to(tr(zh,"查看项目源码与贡献说明","View source and contribute"),"https://github.com/nowaytouse/browser-bookmark-sync");
+                    ui.hyperlink_to(tr(zh,"查看项目源码与贡献说明","View source and contribute"),"https://github.com/nowaytouse/BomaklC");
                     ui.small(tr(zh,"源码公开。当前仓库未附带许可证文件，不能据此假定任意再分发权限。","Source is public. No license file is declared in this repository; do not assume unrestricted redistribution rights."));
                     ui.small(tr(zh, "清理仅写入新的 HTML 和审计文件。浏览器内的收藏夹保持原样。", "Cleaning writes a new HTML file and audit record. Browser bookmarks remain unchanged."));
                     ui.separator();
@@ -2602,10 +2606,11 @@ fn verdict_label(zh: bool, verdict: &str) -> &str {
     }
 }
 
-fn collection_label(zh: bool, collection: &str) -> &str {
+pub(crate) fn collection_label(zh: bool, collection: &str) -> &str {
     match collection {
         "bookmarks" => tr(zh, "收藏夹", "Bookmarks"),
         "reading_list" => tr(zh, "阅读列表", "Reading list"),
+        "source_coverage" => tr(zh, "来源覆盖范围", "Source coverage"),
         "browser_discovery" => tr(zh, "来源发现（未验证）", "Source discovery (unverified)"),
         _ => collection,
     }
@@ -2618,7 +2623,7 @@ fn source_limitation_count(sources: &[SourceRow]) -> usize {
         .count()
 }
 
-fn source_label(zh: bool, state: SourceState) -> &'static str {
+pub(crate) fn source_label(zh: bool, state: SourceState) -> &'static str {
     match state {
         SourceState::Imported => tr(zh, "已导入", "Imported"),
         SourceState::Empty => tr(zh, "已读取 · 确认为空", "Read · verified empty"),

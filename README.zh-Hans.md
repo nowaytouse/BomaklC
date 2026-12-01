@@ -1,4 +1,4 @@
-# 书签清理（bsync）
+# BomaklC：整理浏览器收藏夹与阅读列表
 
 [English](README.md) · [简体中文](README.zh-Hans.md)
 
@@ -9,19 +9,23 @@
 本地构建和 CI 通过 `rust-toolchain.toml` 跟随 Rust nightly。项目要求 Rust 1.100 或更高版本。
 
 ```sh
-git clone https://github.com/nowaytouse/browser-bookmark-sync.git
-cd browser-bookmark-sync
+git clone https://github.com/nowaytouse/BomaklC.git
+cd BomaklC
 cargo build --locked --release
 target/release/browser-bookmark-sync inventory
 ```
 
-在 macOS 上运行 `bash packaging/macos/build-app.sh`，可在项目根目录生成 `Bookmark Cleaner.app`。构建脚本使用当前 Rust 工具链，应用进行本地临时签名。开发期间也可用下面的命令启动原生窗口。
+在 macOS 上运行 `bash packaging/macos/build-app.sh`，可在项目根目录生成 `BomaklC.app`。构建脚本使用当前 Rust 工具链，应用进行本地临时签名。开发期间也可用下面的命令启动原生窗口。
 
 ```sh
-cargo run --features native-gui --bin bookmark-review
+cargo run --features gpui-ui --bin bomaklc
 ```
 
 ## 使用原生窗口
+
+打开项目根目录的 **BomaklC.app**。默认使用 GPUI：左侧选来源与设置，右侧复核书签。先用合成示例熟悉选择、撤销和导出，不必读取真实浏览器。默认保守调度最多并发 2 项，更温和模式最多 1 项；两者都遵守服务器要求的等待时间。应用不改变系统 DNS 或代理。
+
+旧的详细审阅窗口保留为兼容入口（`./BomaklC.app/Contents/MacOS/bomaklc --classic`）。为避免丢失已有设置、批次和绿灯记忆，升级不会移动它们的存储目录。
 
 1. 在欢迎页选择 HTML、自动导入浏览器，或用合成示例试用。导入报告分别记录各浏览器、配置文件和阅读列表的读取情况。
 2. 按文件夹、网站或检查状态分组，复核重复书签。相同完整 URL 的后续出现项会标记为移除，可以撤销。

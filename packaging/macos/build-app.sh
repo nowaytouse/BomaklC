@@ -7,7 +7,9 @@ fail() { printf 'Error: %s\n' "$*" >&2; exit 1; }
 [[ "$(uname -s)" == Darwin ]] || fail 'This app can only be built on macOS.'
 root=$(cd "$(dirname "$0")/../.." && pwd -P)
 target="$root/target"
-app="$root/Bookmark Cleaner.app"
+app="$root/BomaklC.app"
+legacy="$root/Bookmark Cleaner.app"
+previous="$app"
 bundle_id=local.bsync.bookmark-review
 stage=
 candidate=
@@ -38,8 +40,8 @@ cleanup() {
             fi
         fi
         if [[ -e "$stage/previous.app" || -L "$stage/previous.app" ]]; then
-            if [[ $keep_stage -eq 0 && ! -e "$app" && ! -L "$app" ]] && mv "$stage/previous.app" "$app"; then
-                printf 'Restored the previous Bookmark Cleaner.app.\n' >&2
+            if [[ $keep_stage -eq 0 && ! -e "$previous" && ! -L "$previous" ]] && mv "$stage/previous.app" "$previous"; then
+                printf 'Restored the previous app.\n' >&2
             else
                 keep_stage=1
             fi
@@ -71,8 +73,8 @@ trap 'exit 143' TERM
 stage=$(mktemp -d "$target/.bookmark-cleaner.XXXXXX")
 
 require_stopped() {
-    if pgrep -x bookmark-review >/dev/null; then
-        fail 'Quit Bookmark Cleaner before building; no running app will be replaced.'
+    if pgrep -x 'bookmark-review|bomaklc' >/dev/null; then
+        fail 'Quit BomaklC or Bookmark Cleaner before updating; no running app will be replaced.'
     else
         status=$?
         [[ $status -eq 1 ]] || fail 'Could not determine whether Bookmark Cleaner is running.'
@@ -80,10 +82,13 @@ require_stopped() {
 }
 
 check_existing() {
-    [[ ! -L "$app" ]] || fail 'Refusing to replace a symlink at Bookmark Cleaner.app.'
-    if [[ -e "$app" ]]; then
-        [[ -d "$app" && -f "$app/Contents/Info.plist" && ! -L "$app/Contents/Info.plist" ]] || fail 'Existing Bookmark Cleaner.app is not a normal app bundle.'
-        actual_id=$(plutil -extract CFBundleIdentifier raw -expect string "$app/Contents/Info.plist")
+    [[ ! -L "$app" && ! -L "$legacy" ]] || fail 'Refusing to replace a linked app.'
+    [[ ! -e "$app" || ! -e "$legacy" ]] || fail 'Both app names exist; refusing to replace either.'
+    previous="$app"
+    if [[ -e "$legacy" ]]; then previous="$legacy"; fi
+    if [[ -e "$previous" ]]; then
+        [[ -d "$previous" && -f "$previous/Contents/Info.plist" && ! -L "$previous/Contents/Info.plist" ]] || fail 'Existing app is not a normal app bundle.'
+        actual_id=$(plutil -extract CFBundleIdentifier raw -expect string "$previous/Contents/Info.plist")
         [[ "$actual_id" == "$bundle_id" ]] || fail "Refusing to replace an app with bundle identifier: $actual_id"
     fi
 }
@@ -93,9 +98,9 @@ check_bundle() {
     bundle=$1
     plutil -lint "$bundle/Contents/Info.plist"
     [[ "$(plutil -extract CFBundleIdentifier raw -expect string "$bundle/Contents/Info.plist")" == "$bundle_id" ]] || fail 'Unexpected bundle identifier.'
-    [[ "$(plutil -extract CFBundleExecutable raw -expect string "$bundle/Contents/Info.plist")" == bookmark-review ]] || fail 'Unexpected app executable.'
+    [[ "$(plutil -extract CFBundleExecutable raw -expect string "$bundle/Contents/Info.plist")" == bomaklc ]] || fail 'Unexpected app executable.'
     [[ "$(plutil -extract CFBundleIconFile raw -expect string "$bundle/Contents/Info.plist")" == AppIcon ]] || fail 'Info.plist must name AppIcon.'
-    for executable in "$bundle/Contents/MacOS/bookmark-review" "$bundle/Contents/Resources/bsync"; do
+    for executable in "$bundle/Contents/MacOS/bomaklc" "$bundle/Contents/Resources/bsync"; do
         [[ -f "$executable" && ! -L "$executable" && -x "$executable" ]] || fail "Missing executable: $executable"
     done
     [[ -s "$bundle/Contents/Resources/AppIcon.icns" ]] || fail 'The app icon is missing or empty.'
@@ -106,14 +111,14 @@ check_bundle() {
 require_stopped
 check_existing
 cd "$root"
-cargo build --locked --offline --release --features native-gui --bin bookmark-review --bin browser-bookmark-sync -j2 --target-dir "$target"
+cargo build --locked --offline --release --features gpui-ui --bin bomaklc --bin browser-bookmark-sync -j2 --target-dir "$target"
 
-candidate="$stage/Bookmark Cleaner.app"
+candidate="$stage/BomaklC.app"
 resources="$candidate/Contents/Resources"
 iconset="$stage/AppIcon.iconset"
 mkdir -p "$candidate/Contents/MacOS" "$resources" "$iconset"
 cp "$root/packaging/macos/Info.plist" "$candidate/Contents/Info.plist"
-cp "$target/release/bookmark-review" "$candidate/Contents/MacOS/bookmark-review"
+cp "$target/release/bomaklc" "$candidate/Contents/MacOS/bomaklc"
 cp "$target/release/browser-bookmark-sync" "$resources/bsync"
 for size in 16 32 128 256 512; do
     sips -z "$size" "$size" "$root/assets/branding/bookmark-bsync-cat-card-3d.png" --out "$iconset/icon_${size}x${size}.png" >/dev/null
@@ -127,8 +132,8 @@ candidate_inode=$(stat -f %i "$candidate")
 
 require_stopped
 check_existing
-if [[ -e "$app" ]]; then
-    mv "$app" "$stage/previous.app"
+if [[ -e "$previous" ]]; then
+    mv "$previous" "$stage/previous.app"
 fi
 [[ ! -e "$app" && ! -L "$app" ]] || fail 'The destination changed during app replacement.'
 new_moved=1

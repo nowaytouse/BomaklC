@@ -1,4 +1,4 @@
-# Browser Bookmark Cleanup (bsync)
+# BomaklC
 
 [English](README.md) · [简体中文](README.zh-Hans.md)
 
@@ -23,8 +23,8 @@ Add `--reading-list` to export Safari and Chromium reading lists from isolated s
 Local builds and CI use rolling Rust nightly through `rust-toolchain.toml`. The package requires Rust 1.100 or newer.
 
 ```bash
-git clone https://github.com/nowaytouse/browser-bookmark-sync.git
-cd browser-bookmark-sync
+git clone https://github.com/nowaytouse/BomaklC.git
+cd BomaklC
 cargo build --locked --release
 cp target/release/browser-bookmark-sync /usr/local/bin/bsync
 ```
@@ -98,6 +98,10 @@ Automatic AI organization is not part of the current product. If a future releas
 
 ## Native desktop review GUI
 
+Open **BomaklC.app** in the repository root. The default window is a Rust GPUI workspace: sources and controls on the left, the collection and review decisions on the right. Start with **Sample** to try the workflow without reading a browser. Export creates a new HTML file; simply marking a row does not change browser data. Network checks are opt-in. Conservative scheduling uses up to two requests concurrently; extra-gentle uses one. Both retain host pacing and server cooldowns.
+
+The classic window described below is still available for its detailed evidence and advanced review controls: run `./BomaklC.app/Contents/MacOS/bomaklc --classic`. Both windows use the same review and export rules; existing preferences, batches and green memory stay at their original local storage location.
+
 **Check again** reuses the last 24 hours of genuine successful HTTP results across
 GUI batches and app restarts. The local green memory keys exact probe URLs by scope:
 a working site root does not clear its pages. Different proxy endpoints, DNS
@@ -109,17 +113,17 @@ its own history database. CLI users who want the same behavior across isolated
 batches can pass the same `--green-memory FILE` with a fresh `--history-db` on
 each run; omitting it preserves the existing same-database resume behavior.
 
-On macOS, run `bash packaging/macos/build-app.sh` from the repository to build and maintain **`./Bookmark Cleaner.app`**. This is the single delivery location; later builds replace that app after validation, and refuse replacement while it is running. Build intermediates and temporary packaging files stay under `target/`; no copy is installed into Downloads or Applications. The script uses the already-selected Rust toolchain and locked dependencies, and does not install or upgrade tools. The bundle is locally ad-hoc signed, not notarized.
+On macOS, run `bash packaging/macos/build-app.sh` from the repository to build and maintain **`./BomaklC.app`**. This is the single delivery location; later builds replace that app after validation, and refuse replacement while it is running. Build intermediates and temporary packaging files stay under `target/`; no copy is installed into Downloads or Applications. The script uses the already-selected Rust toolchain and locked dependencies, and does not install or upgrade tools. The bundle is locally ad-hoc signed, not notarized.
 
 The workspace uses aligned, vertically scrolling rows for title, health, cleanup decision, URL, folder and last check. A visible horizontal scrollbar keeps columns readable in smaller windows. Health lights also have text labels: green for current reachable evidence, red for current confirmed-dead evidence, amber for uncertainty or evidence requiring a recheck, and gray for untested links. A health light is not a cleanup decision: unchosen entries remain kept, and explicit Keep/Remove changes remain undoable. The supplied Bookmark Bsync 3D logo is embedded locally and reused in the toolbar, welcome screen, About page and macOS app icon.
 
 ```bash
-cargo run --features native-gui --bin bookmark-review -- \
+cargo run --features gpui-ui --bin bomaklc -- \
   --input ./bookmarks-cleaned.html \
   --db ./bookmark-health.sqlite --source-review ./source-review.json
 ```
 
-The Rust desktop window uses egui/eframe, not HTML, JavaScript, a WebView, or a local server. It runs independently of ChatGPT. Start without arguments to import an HTML file (including drag and drop) or explicitly import all discovered browser Profiles and supported reading lists from read-only snapshots. An expandable source block lists browser, Profile, collection, read state and original record count. Verified empty, unavailable, unsupported and failed sources are distinct; source counts do not imply universal coverage. `--db` and `--source-review` are optional; missing health evidence is untested, never dead.
+The classic review window uses egui/eframe, not HTML, JavaScript, a WebView, or a local server. It runs independently of ChatGPT. Start it with just `--classic` to import an HTML file (including drag and drop) or explicitly import all discovered browser Profiles and supported reading lists from read-only snapshots. An expandable source block lists browser, Profile, collection, read state and original record count. Verified empty, unavailable, unsupported and failed sources are distinct; source counts do not imply universal coverage. `--db` and `--source-review` are optional; missing health evidence is untested, never dead.
 
 The single-purpose workspace shows import, duplicate, health and export counts without a navigation sidebar. Bookmarks can be grouped by full folder path, website or check status, or shown in a flat list. Groups are collapsible and have partial/all selection controls. The selection menu selects or inverts the current filtered set, selects untested/uncertain entries, or clears selection. Grouping never moves bookmarks, changes exported folders or merges occurrence IDs. Later occurrences of an exact full URL are marked for removal after import; the first occurrence is retained. Deduplication can be undone, and every occurrence remains independently selectable. Search/filter results, inspect evidence in the optional inspector, and mark individual or selected groups **keep** or **remove**. Confirm the exact removal count before saving a new HTML copy plus audit. Export checks the original file hash and retained bookmark/folder metadata, and refuses to overwrite existing output. The original HTML and real browser profiles remain untouched.
 
@@ -129,7 +133,7 @@ Settings (`⌘,` on macOS) provide Appearance, Import & evidence, Network & chec
 
 On macOS, **Start check** prepares a private, fresh input copy and database, then uses the existing launchd supervisor. The scan is independent of both this window and ChatGPT, with no overall deadline. The App bundle must include its `bsync` engine and Python 3 is required. Network settings offer a local HTTP proxy (default `http://127.0.0.1:6152`, configurable host/port) or explicit direct routing that does not inherit environment proxies, plus a 5–60 second request timeout. **Check proxy port** only tests a local TCP listener; success is not proof of working HTTP proxying or internet access. The chosen timeout, route and hashed DNS policy are snapshotted into each batch and revalidated before its worker starts. Applying new preferences never reconfigures an existing scan.
 
-Direct checks offer automatic DNS evidence routing (AliDNS for Chinese domains, Cloudflare otherwise), Cloudflare-first or AliDNS-first, and an optional backup path on temporary primary failure. Cloudflare falls back to AliDNS and vice versa. These are encrypted DoH diagnostics for failed sites, not replacement DNS for HTTP requests or changes to system DNS. NXDOMAIN confirmation always keeps two distinct providers, even if error fallback is disabled. One temporary failure followed by one NXDOMAIN is not two-provider death confirmation. Old external policy JSON defaults to no temporary-error fallback; GUI defaults enable it for new batches only. Proxy mode does not run independent direct DNS probes; the UI makes the saved DNS choice inactive until direct mode is selected. Slow mode, concurrency 2, curl confirmation and full target coverage remain fixed conservative defaults.
+Direct checks offer automatic DNS evidence routing (AliDNS for Chinese domains, Cloudflare otherwise), Cloudflare-first or AliDNS-first, and an optional backup path on temporary primary failure. Cloudflare falls back to AliDNS and vice versa. These are encrypted DoH diagnostics for failed sites, not replacement DNS for HTTP requests or changes to system DNS. NXDOMAIN confirmation always keeps two distinct providers, even if error fallback is disabled. One temporary failure followed by one NXDOMAIN is not two-provider death confirmation. Old external policy JSON defaults to no temporary-error fallback; GUI defaults enable it for new batches only. Proxy mode does not run independent direct DNS probes; the UI makes the saved DNS choice inactive until direct mode is selected. Both schedules retain slow mode, curl confirmation and full target coverage. Choose extra-gentle to reduce concurrency from two to one.
 
 **Refresh progress** updates phase-local counters only when you ask; **Load check results** preserves current review decisions and checks planned Site/Content coverage before claiming completion. Use **Open check batch** to reopen a saved batch after quitting. No periodic progress monitor is created or resumed. Browser source coverage is separate from network target completion.
 
