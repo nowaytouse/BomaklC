@@ -11,6 +11,7 @@ use crate::native_preferences::{
 };
 use crate::native_scan::{self, ScanHandle};
 use crate::native_sources::{self, BrowserImport};
+use pages::{Page, Palette};
 mod browser_marks;
 mod copy;
 mod duplicate_review;
@@ -18,6 +19,8 @@ mod duplicates;
 mod folder_chooser;
 mod installed_sources;
 mod list_selection;
+mod manual_files;
+mod pages;
 mod source_selection;
 
 struct Assets;
@@ -62,7 +65,15 @@ struct Workspace {
     focus: gpui::FocusHandle,
     list_focus: gpui::FocusHandle,
     cursor: usize,
-    settings: bool,
+    page: Page,
+    settings_return: Page,
+    manual_files: Vec<PathBuf>,
+    files_only_picker: bool,
+    export_receipt: Option<crate::health::review::ReviewAudit>,
+    bound_input: bool,
+    scan_label: String,
+    scan_fraction: Option<f32>,
+    scan_finished: bool,
     preferences_writable: bool,
     scroll: gpui::UniformListScrollHandle,
     controls: BTreeMap<&'static str, gpui::FocusHandle>,
@@ -93,7 +104,8 @@ impl Workspace {
             ),
             Err(error) => (NativePreferences::default(), error.to_string(), false),
         };
-        let doc = input.and_then(|path| {
+        let batch = input.as_ref().filter(|p| p.is_dir()).cloned();
+        let doc = input.filter(|_| batch.is_none()).and_then(|path| {
             match ReviewDocument::load(&path, db.as_deref(), source.as_deref()) {
                 Ok(doc) => Some(doc),
                 Err(error) => {
@@ -138,10 +150,31 @@ impl Workspace {
             focus: cx.focus_handle().tab_stop(true),
             list_focus: cx.focus_handle().tab_stop(true),
             cursor: 0,
-            settings: false,
+            page: Page::Home,
+            settings_return: Page::Home,
+            manual_files: Vec::new(),
+            files_only_picker: false,
+            export_receipt: None,
+            bound_input: false,
+            scan_label: String::new(),
+            scan_fraction: None,
+            scan_finished: false,
             preferences_writable,
             scroll: gpui::UniformListScrollHandle::new(),
             controls: [
+                "home",
+                "review",
+                "settings-back",
+                "trim-folders",
+                "density",
+                "files-only",
+                "picker-files",
+                "picker-clear-files",
+                "cleanup-plan",
+                "chrome-helper",
+                "port-6152",
+                "port-7890",
+                "port-8080",
                 "import",
                 "picker-import",
                 "picker-cancel",
@@ -203,6 +236,18 @@ impl Workspace {
             workspace.accept(doc, None, sources);
             if !error.is_empty() {
                 workspace.message = format!("{error} · {}", workspace.message);
+            }
+        }
+        if let Some(directory) = batch {
+            if db.is_some() || source.is_some() {
+                workspace.message = copy::tr(
+                    workspace.prefs.language,
+                    "检测目录包含自己的检测和来源记录，不能另外指定。",
+                    "A saved check uses its own database and source report.",
+                )
+                .into();
+            } else {
+                workspace.load_previous(directory, cx);
             }
         }
         workspace
@@ -327,6 +372,12 @@ impl Workspace {
         } else {
             format!("{} bookmarks loaded · {groups} exact-match groups. Open Exact duplicates to choose copies to keep. Nothing marked for removal.", doc.items.len())
         };
+        self.page = Page::Review;
+        self.bound_input = crate::source_cleanup::is_bound_input(&doc.input_path);
+        self.export_receipt = None;
+        self.scan_label.clear();
+        self.scan_fraction = None;
+        self.scan_finished = false;
         self.doc = Some(doc);
         self.directory = directory;
         self.source_profiles = native_sources::imported_profiles(&sources);
@@ -396,6 +447,11 @@ impl Workspace {
     }
 
     fn import_browsers(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        if !self.can_replace(cx) {
+            return;
+        }
+        self.manual_files.clear();
+        self.files_only_picker = false;
         window.focus(&self.focus, cx);
         self.busy = true;
         self.message = "Looking for browser installations…".into();
@@ -416,7 +472,14 @@ impl Workspace {
                         this.browser_picker_issues = issues;
                         this.browser_picker = Some(installations.into_iter().map(|i| (i, false, false)).collect());
                     }
-                    Err(error) => this.message = format!("Browser discovery failed: {error:#}"),
+                    Err(error) => {
+                        this.browser_picker_focus.clear();
+                        this.picker_scope=Default::default();
+                        this.browser_picker_issues=vec![serde_json::json!({"source_type":"browser_discovery","status":"failed","error":error.to_string()})];
+                        this.picker_scope.base_issues=1;
+                        this.browser_picker=Some(Vec::new());
+                        this.message=format!("Browser discovery failed: {error:#}");
+                    }
                 }
                 cx.notify();
             });
@@ -598,6 +661,9 @@ impl Workspace {
                 match result {
                     Ok(handle) => {
                         this.scan = Some(handle);
+                        this.scan_finished = false;
+                        this.scan_label =
+                            copy::tr(this.prefs.language, "检测已启动", "Check started").into();
                         this.message = "Check started. Use Refresh check to see progress.".into();
                     }
                     Err(error) => this.message = format!("Check failed: {error:#}"),
@@ -614,7 +680,14 @@ impl Workspace {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some("Choose a previous check folder".into()),
+            prompt: Some(
+                copy::tr(
+                    self.prefs.language,
+                    "选择含 input.html 的检测文件夹",
+                    "Choose the check folder containing input.html",
+                )
+                .into(),
+            ),
         });
         cx.spawn(async move |this, cx| {
             let result = picker.await;
@@ -641,6 +714,15 @@ impl Workspace {
     fn load_previous(&mut self, directory: PathBuf, cx: &mut Context<'_, Self>) {
         let handle = ScanHandle { directory };
         let result = (|| -> anyhow::Result<_> {
+            anyhow::ensure!(
+                handle.input().is_file(),
+                "{}",
+                copy::tr(
+                    self.prefs.language,
+                    "请选择含 input.html 的检测文件夹，不是里面的 health 子文件夹。",
+                    "Choose the check folder containing input.html, not its health subfolder."
+                )
+            );
             let status = handle.status()?;
             let completed = status.exit_code == Some(0) && status.state == "completed";
             if completed {
@@ -675,7 +757,9 @@ impl Workspace {
         let Some(handle) = self.scan.clone() else {
             return;
         };
-        match handle.status() {
+        let observed = handle.status();
+        self.scan_finished = observed.as_ref().is_ok_and(|s| s.exit_code.is_some());
+        match observed {
             Ok(status) if status.state == "completed" && status.exit_code == Some(0) => {
                 match handle.verify_complete().and_then(|()| {
                     let original = self
@@ -917,20 +1001,21 @@ impl Workspace {
         let Some(doc) = &self.doc else {
             return;
         };
-        self.message = match doc.export_copy(&self.decisions, &path, true) {
+        self.message = match doc.export_copy_with_options(
+            &self.decisions,
+            &path,
+            true,
+            self.prefs.remove_empty_folders,
+        ) {
             Ok(audit) => {
                 self.last_exported.clone_from(&self.decisions);
-                if self.prefs.language.prefers_chinese() {
-                    format!(
-                        "已导出 {} 条书签，移除 {} 条；审阅记录与 HTML 保存在同一目录。",
-                        audit.retained_count, audit.removed_count
-                    )
+                let msg = if self.prefs.language.prefers_chinese() {
+                    format!("已保存 {} 条书签至新 HTML。副本排除 {} 条书签、{} 个空文件夹。浏览器原件未变。", audit.retained_count,audit.removed_count,audit.empty_folders_removed)
                 } else {
-                    format!(
-                        "Exported {} bookmarks; {} removed. The audit is next to the HTML.",
-                        audit.retained_count, audit.removed_count
-                    )
-                }
+                    format!("Saved {} bookmarks to a new HTML. Left out {} bookmarks and {} empty folders. Browser originals are unchanged.", audit.retained_count,audit.removed_count,audit.empty_folders_removed)
+                };
+                self.export_receipt = Some(audit);
+                msg
             }
             Err(error) => format!("Export failed: {error:#}"),
         };
@@ -1034,8 +1119,15 @@ impl Workspace {
             }
             return;
         }
+        if self.page != Page::Review {
+            if key == "escape" && !mods.modified() && self.page == Page::Settings {
+                self.action("settings-back", window, cx);
+                cx.stop_propagation();
+            }
+            return;
+        }
         let count = self.visible_count();
-        if count > 0 && !self.settings && select_shortcut {
+        if count > 0 && select_shortcut {
             self.action(
                 if mods.shift { "list-none" } else { "list-all" },
                 window,
@@ -1086,7 +1178,8 @@ impl Workspace {
                 self.toggle_row(self.cursor, id, false, window, cx);
             }
             "a" if count > 0 => self.select_visible(true),
-            "escape" if count > 0 => self.select_visible(false),
+            "escape" if !self.selected.is_empty() => self.select_visible(false),
+            "escape" => self.action("home", window, cx),
             "k" => self.decide(Decision::Keep, cx),
             "r" => self.decide(Decision::Remove, cx),
             "u" => self.action("undo", window, cx),
@@ -1103,12 +1196,36 @@ impl Workspace {
     }
 
     fn action(&mut self, id: &str, window: &mut Window, cx: &mut Context<'_, Self>) {
-        if self.prompting || (self.busy && id != "cancel") {
+        if self.prompting
+            || (self.busy
+                && !matches!(
+                    id,
+                    "cancel" | "home" | "review" | "settings" | "settings-back"
+                ))
+        {
             return;
         }
         match id {
             "import" => self.import_browsers(window, cx),
+            "picker-import" if !self.manual_files.is_empty() => self.import_with_manual_files(cx),
             "picker-import" => self.request_replace("picker-import", window, cx),
+            "picker-files" => self.pick_manual_files(cx),
+            "files-only" if self.can_replace(cx) => {
+                self.files_only_picker = true;
+                self.browser_picker = Some(vec![]);
+                self.picker_scope = Default::default();
+                self.manual_files.clear();
+                self.browser_picker_focus.clear();
+                self.browser_picker_issues.clear();
+                self.message.clear();
+                window.focus(&self.focus, cx);
+                cx.notify();
+                self.pick_manual_files(cx);
+            }
+            "picker-clear-files" => {
+                self.manual_files.clear();
+                cx.notify();
+            }
             "picker-local" => self.toggle_local_sources(cx),
             "source-details" => {
                 self.show_source_details = !self.show_source_details;
@@ -1143,9 +1260,32 @@ impl Workspace {
             "open" => self.request_replace("open", window, cx),
             "sample" => self.request_replace("sample", window, cx),
             "previous" => self.request_replace("previous", window, cx),
-            "settings" => {
-                self.settings = !self.settings;
-                cx.notify();
+            "home" => self.navigate(Page::Home, window, cx),
+            "review" if self.doc.is_some() => self.navigate(Page::Review, window, cx),
+            "settings" => self.navigate(Page::Settings, window, cx),
+            "settings-back" => self.navigate(self.settings_return, window, cx),
+            "density" => {
+                use crate::native_preferences::DisplayDensity::*;
+                self.prefs.density = if self.prefs.density == Compact {
+                    Comfortable
+                } else {
+                    Compact
+                };
+                self.save_preferences(cx)
+            }
+            "trim-folders" => {
+                self.prefs.remove_empty_folders = !self.prefs.remove_empty_folders;
+                self.save_preferences(cx)
+            }
+            "chrome-helper" => self.open_cleanup_helper(cx),
+            "cleanup-plan" => self.save_cleanup_plan(window, cx),
+            "port-6152" | "port-7890" | "port-8080" => {
+                self.prefs.network.proxy_port = match id {
+                    "port-6152" => 6152,
+                    "port-7890" => 7890,
+                    _ => 8080,
+                };
+                self.save_preferences(cx);
             }
             "theme" => self.theme(window, cx),
             "language" => {
@@ -1157,6 +1297,10 @@ impl Workspace {
                 self.save_preferences(cx);
             }
             "check" => self.check(window, cx),
+            "refresh" if self.page == Page::Home => {
+                self.read_scan_label();
+                cx.notify()
+            }
             "refresh" => self.refresh(window, cx),
             "keep" => self.decide(Decision::Keep, cx),
             "list-all" | "list-none" => {
@@ -1343,11 +1487,15 @@ impl Render for Workspace {
                 gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark
             ),
         };
-        let (bg, panel, ink, muted, border) = if dark {
-            (0x141720, 0x202631, 0xf0f3fb, 0xaab4c7, 0x394353)
-        } else {
-            (0xf4f7fc, 0xffffff, 0x17243a, 0x65748b, 0xdce4ef)
-        };
+        let palette = Palette::new(dark);
+        let Palette {
+            bg,
+            panel,
+            ink,
+            muted,
+            border,
+            ..
+        } = palette;
         let busy_indicator = self.busy.then(|| {
             let dot = div().size(px(8.)).rounded_full().bg(rgb(0x3985dd));
             if cx.reduce_motion() {
@@ -1368,7 +1516,7 @@ impl Render for Workspace {
             let weak = cx.entity().downgrade();
             div()
                 .id(id)
-                .role(if id == "picker-local" {
+                .role(if matches!(id, "picker-local" | "trim-folders") {
                     gpui::Role::CheckBox
                 } else {
                     gpui::Role::Button
@@ -1382,6 +1530,13 @@ impl Render for Workspace {
                 })
                 .when(id == "source-details", |v| {
                     v.aria_expanded(self.show_source_details)
+                })
+                .when(id == "trim-folders", |v| {
+                    v.aria_toggled(if self.prefs.remove_empty_folders {
+                        gpui::Toggled::True
+                    } else {
+                        gpui::Toggled::False
+                    })
                 })
                 .aria_label(label)
                 .when(id == "dup-tools", |v| v.aria_expanded(self.selection_tools))
@@ -1408,11 +1563,34 @@ impl Render for Workspace {
                 .border_1()
                 .border_color(rgb(border))
                 .cursor_pointer()
-                .hover(|s| s.bg(rgb(if dark { 0x34435a } else { 0xe1ebf7 })))
+                .hover(|s| s.bg(rgb(palette.tint)))
+                .when(
+                    matches!(id, "review" | "export" | "picker-import")
+                        || (id == "import" && self.doc.is_none()),
+                    |v| {
+                        v.bg(rgb(palette.accent))
+                            .text_color(rgb(palette.on_accent))
+                            .border_color(rgb(palette.accent))
+                            .hover(|s| s.opacity(0.88))
+                    },
+                )
+                .when(id == "cleanup-plan" || id == "remove", |v| {
+                    v.text_color(rgb(palette.danger))
+                })
                 .child(label)
         };
         if let Some(picker) = &self.browser_picker {
             let lang = self.prefs.language;
+            if self.files_only_picker {
+                let t = |zh, en| copy::tr(lang, zh, en);
+                return div().size_full().track_focus(&self.focus).on_key_down(cx.listener(Self::key_down)).bg(rgb(bg)).text_color(rgb(ink)).p_6().flex().flex_col().gap_3()
+                    .child(div().text_sm().text_color(rgb(palette.accent)).child(t("01  /  导入来源","01  /  COLLECT")))
+                    .child(div().text_2xl().font_weight(gpui::FontWeight::BOLD).child(t("合并本地书签文件","Combine local bookmark files")))
+                    .child(t("可以一次选择多个 HTML 文件。确认后追加到当前审阅，不会发现或读取浏览器用户配置。","Choose multiple bookmark HTML files. Confirm to append them to your review without looking up browser profiles."))
+                    .child(div().flex().flex_wrap().gap_2().child(button("picker-files",t("添加本地 HTML 文件…","Add local HTML files…"))).when(!self.manual_files.is_empty(),|v|v.child(button("picker-clear-files",t("清除文件选择","Clear file selection")))))
+                    .child(self.manual_file_list(palette,cx)).child(self.feedback(palette)).child(div().flex_1())
+                    .child(div().flex().gap_2().child(button("picker-cancel","Back")).when(!self.manual_files.is_empty(),|v|v.child(button("picker-import","Import selected"))));
+            }
             let chosen = picker
                 .iter()
                 .map(|(_, b, l)| usize::from(*b) + usize::from(*l))
@@ -1436,7 +1614,11 @@ impl Render for Workspace {
                 .p_5().flex().flex_col().gap_3().bg(rgb(bg)).text_color(rgb(ink))
                 .child(div().flex().items_center().gap_3().child(img(self.logo.clone()).size(px(64.))).child(div().flex().flex_col().child(div().text_2xl().font_weight(gpui::FontWeight::BOLD).child(copy::text(lang, "Choose browser sources"))).child(div().id("picker-summary").role(gpui::Role::Label).aria_label(summary.clone()).child(summary))))
                 .child(copy::tr(lang, "下列用户配置来自本机资料。点选或拖选收藏夹和阅读列表；点「导入已选来源」才读取内容。", "Profiles below are detected locally. Click or drag to select collections; contents are read only when you import."))
-                .child(button("picker-local", if self.picker_scope.local_visible {copy::tr(lang,"☑  显示仅有本地数据的来源","☑  Show local-only sources")} else {copy::tr(lang,"☐  显示仅有本地数据的来源","☐  Show local-only sources")}))
+                .child(div().flex().flex_wrap().gap_2().child(button("picker-local", if self.picker_scope.local_visible {copy::tr(lang,"☑  显示仅有本地数据的来源","☑  Show local-only sources")} else {copy::tr(lang,"☐  显示仅有本地数据的来源","☐  Show local-only sources")}))
+                    .child(button("picker-files",copy::tr(lang,"添加本地 HTML 文件…","Add local HTML files…")))
+                    .when(!self.manual_files.is_empty(),|v|v.child(button("picker-clear-files",copy::tr(lang,"清除文件选择","Clear file selection")))))
+                .when(!self.manual_files.is_empty(),|v|v.child(self.manual_file_list(palette,cx)))
+                .when(!self.message.is_empty(),|v|v.child(self.feedback(palette)))
                 .when(self.busy, |v|v.child(copy::tr(lang,"正在查找本地收藏夹和阅读列表…","Looking for local bookmark and reading-list stores…")))
                 .when(!self.picker_scope.local_visible && self.browser_picker_issues.len()>self.picker_scope.base_issues,|v|v.child(copy::tr(lang,"未能完成本地资料查找。可再次勾选重试，或继续导入已安装来源。","Local discovery did not finish. Select the option to retry, or continue with the installed sources.")))
                 .when(self.picker_scope.local_visible && picker.len()==self.picker_scope.installed,|v|v.child(copy::tr(lang,"在可检查的位置没有找到额外的本地资料。","No additional local stores found in accessible locations.")))
@@ -1490,7 +1672,19 @@ impl Render for Workspace {
                         .child(toggle(0, if *bookmarks { source_selection::State::On } else { source_selection::State::Off }, "Bookmarks"))
                         .when_else(!matches!(install.kind, crate::data_types::models::BrowserKind::Firefox(_)), |v| v.child(toggle(1, if *reading { source_selection::State::On } else { source_selection::State::Off }, "Reading list")), |v| v.child(div().text_sm().text_color(rgb(muted)).child(copy::tr(lang, "阅读列表不支持", "Reading list unsupported"))))
                 })))
-                .child(div().flex().items_center().gap_3().child(button("picker-cancel", "Back")).when_else(chosen > 0, |v| v.child(button("picker-import", "Import selected")), |v| v.child(div().text_color(rgb(muted)).child(copy::tr(lang, "请选择至少一个来源", "Select a collection to continue")))));
+                .child(div().flex().items_center().gap_3().child(button("picker-cancel", "Back")).when_else(chosen > 0 || !self.manual_files.is_empty(), |v| v.child(button("picker-import", "Import selected")), |v| v.child(div().text_color(rgb(muted)).child(copy::tr(lang, "请选择至少一个来源", "Select a collection to continue")))));
+        }
+        if self.page != Page::Review {
+            let content = if self.page == Page::Settings {
+                self.settings_page(palette, &button)
+            } else {
+                self.landing(palette, &button)
+            };
+            return div()
+                .size_full()
+                .track_focus(&self.focus)
+                .on_key_down(cx.listener(Self::key_down))
+                .child(content);
         }
         let count = self.doc.as_ref().map_or(0, |d| d.items.len());
         let visible = self.visible_count();
@@ -1775,7 +1969,15 @@ impl Render for Workspace {
                             div()
                                 .flex()
                                 .w_full()
-                                .h(px(46.))
+                                .h(px(
+                                    if this.prefs.density
+                                        == crate::native_preferences::DisplayDensity::Compact
+                                    {
+                                        38.
+                                    } else {
+                                        50.
+                                    },
+                                ))
                                 .items_center()
                                 .child(row)
                                 .when_some(group, |v, g| {
@@ -1835,19 +2037,15 @@ impl Render for Workspace {
             .on_mouse_up(gpui::MouseButton::Left, cx.listener(|this, _, _, _| this.drag = None))
             .on_mouse_up_out(gpui::MouseButton::Left, cx.listener(|this, _, _, _| this.drag = None))
             .flex().bg(rgb(bg)).text_color(rgb(ink)).child(
-            div().id("source-rail").w(px(232.)).flex_shrink_0().h_full().overflow_y_scroll().p_4().flex().flex_col().gap_3().bg(rgb(panel)).border_r_1().border_color(rgb(border))
-                .child(img(self.logo.clone()).w(px(180.)).h(px(150.)).object_fit(gpui::ObjectFit::Contain))
+            div().id("source-rail").w(px(if narrow{144.}else{188.})).flex_shrink_0().h_full().overflow_y_scroll().p_3().flex().flex_col().gap_3().bg(rgb(panel)).border_r_1().border_color(rgb(border))
+                .child(img(self.logo.clone()).w(px(112.)).h(px(88.)).object_fit(gpui::ObjectFit::Contain))
                 .child(div().text_xl().font_weight(gpui::FontWeight::BOLD).child("BomaklC"))
-                .child(div().text_sm().text_color(rgb(muted)).child(copy::text(self.prefs.language, "Review a copy, keep the original")))
-                .child(button("import", "◉  Import browsers"))
-                .when(self.import_cancellation.is_some(), |view| view.child(button("cancel", "Cancel import")))
-                .child(button("open", "▤  Open HTML export"))
-                .child(button("sample", "◇  Try sample"))
-                .child(button("previous", "◷  Open previous check"))
+                .child(button("home",copy::tr(self.prefs.language,"返回首页","Back to home")))
+                .child(div().text_sm().text_color(rgb(palette.accent)).child(copy::tr(self.prefs.language,"02  /  审阅","02  /  REVIEW")))
+                .child(div().text_sm().text_color(rgb(muted)).child(copy::tr(self.prefs.language,"勾选只代表选中；点击保留或移除，才会改变导出结果。","Picking a row does not remove it. Use Keep or Remove to change the export.")))
+                .when(self.import_cancellation.is_some(),|v|v.child(button("cancel","Cancel import")))
                 .child(div().flex_1())
-                .child(button("settings", "⚙  Network settings"))
-                .child(button("theme", "◐  Toggle appearance"))
-                .child(button("language", "Language: cycle"))
+                .child(button("settings",copy::tr(self.prefs.language,"设置","Settings")))
         ).child(div().flex_1().min_w_0().h_full().p_5().flex().flex_col().gap_3()
             .child(div().text_2xl().font_weight(gpui::FontWeight::BOLD).child(copy::text(self.prefs.language, if self.show_duplicates { "Exact duplicate review" } else { "Bookmark health" })))
             .child(div().id("review-counts").role(gpui::Role::Status).aria_label(summary.clone()).text_sm().text_color(rgb(muted)).child(summary))
@@ -1859,7 +2057,7 @@ impl Render for Workspace {
                     .when_some(self.duplicates.row_info.get(self.cursor), |bar, g| bar
                         .when(g.group > 1, |b| b.child(button("dup-prev","Previous group")))
                         .when(g.group < self.duplicates.groups, |b| b.child(button("dup-next","Next group")))),
-                    |bar| bar.child(button("check", "Check health")).when(self.scan.is_some(), |b| b.child(button("refresh", "Refresh check"))).child(button("select-dead", "Select confirmed dead")))
+                    |bar| bar.when(self.scan.is_some(), |b| b.child(button("refresh", "Refresh check"))).when(self.scan.is_none() || self.scan_finished,|b|b.child(button("check", "Check health"))).child(button("select-dead", "Select confirmed dead")))
                 .child(div().flex_1()).when(!self.undo.is_empty(), |bar| bar.child(button("undo", "Undo"))).child(button("export", "Export copy…"))))
             .when(self.show_duplicates && self.selection_tools && visible > 0, |v| v.child(div().bg(rgb(panel)).rounded_md().p_2().flex().flex_wrap().items_center().gap_1()
                 .child(copy::tr(self.prefs.language,"每组勾选一条","Pick one per group"))
@@ -1870,23 +2068,6 @@ impl Render for Workspace {
             .when(!self.show_duplicates && visible > 0, |view| view.child(div().flex().items_center().flex_wrap().gap_2()
                 .child(button("list-all","Select all bookmarks")).child(button("list-none","Deselect all"))
                 .child(div().text_sm().text_color(rgb(muted)).child(copy::text(self.prefs.language, "Click to pick · drag across rows to select or clear · Shift + arrows for a range")))))
-            .when(self.settings, |view| view.child(div().p_3().bg(rgb(panel)).flex().flex_wrap().gap_2()
-                .child(button("route", "Route: toggle direct/proxy"))
-                .child(button("host", "Proxy host: toggle"))
-                .child(button("dns", "DNS: cycle provider"))
-                .child(button("fallback", "DNS fallback: toggle"))
-                .child(button("schedule", "Scheduling: toggle"))
-                .child(button("port-minus", "Proxy port −"))
-                .child(button("port-plus", "Proxy port +"))
-                .child(button("timeout-minus", "Timeout −"))
-                .child(button("timeout-plus", "Timeout +"))
-                .child(div().w_full().text_sm().child(copy::network_summary(self.prefs.language, self.prefs.network)))
-                .child(div().text_sm().child(copy::text(self.prefs.language, "Changes apply to new checks.")))))
-            .when(self.doc.is_none() && !self.settings, |view| view.child(div().flex_1().flex().flex_col().justify_center().gap_3().p_5().rounded_lg().bg(rgb(panel))
-                .child(div().text_sm().text_color(rgb(muted)).child(copy::tr(self.prefs.language, "入门指南", "GETTING STARTED")))
-                .child(div().text_2xl().font_weight(gpui::FontWeight::BOLD).child(copy::tr(self.prefs.language, "把散落的书签整理成一份 HTML。", "Turn scattered bookmarks into one HTML file.")))
-                .child(copy::tr(self.prefs.language, "从左侧导入浏览器或 HTML，也可以先试用示例。", "Import browsers or an HTML file on the left, or try the sample first."))
-                .child(div().text_sm().text_color(rgb(muted)).child(copy::tr(self.prefs.language, "01  导入来源      02  复核健康状态      03  导出新副本", "01  Collect sources      02  Review link health      03  Export a new copy")))))
             .when(self.doc.is_some(), |view| view.child(div().id("review-selection-list").role(gpui::Role::List)
                 .aria_label(copy::text(self.prefs.language, "Bookmark selection"))
                 .track_focus(&self.list_focus).focus_visible(|s| s.border_2().border_color(rgb(0x3985dd)))
@@ -1908,12 +2089,15 @@ impl Render for Workspace {
                     let detail = format!("{}  {}  ·  {}  ·  {}",copy::tr(self.prefs.language,"正在查看：","Viewing:"),folder,item.title,item.url);
                     bar.child(div().id("detail-strip").role(gpui::Role::Status).aria_label(detail.clone()).flex_1().min_w_0().overflow_x_scroll().whitespace_nowrap().text_sm().text_color(rgb(muted)).child(detail))
                 })))
+            .when(self.bound_input && self.marked_removals>0 && self.decisions==self.last_exported && self.export_receipt.is_some(), |v|v.child(div().flex().items_center().gap_2().child(button("cleanup-plan",copy::tr(self.prefs.language,"另存原件清理清单…","Save original cleanup plan…"))).child(div().text_sm().text_color(rgb(muted)).child(copy::tr(self.prefs.language,"此处不删除；需在原 Chrome 用户配置中确认。","Nothing is deleted here. Confirm in the original Chrome profile.")))))
+            .when(!self.bound_input && self.marked_removals>0 && self.decisions==self.last_exported && self.export_receipt.is_some(),|v|v.child(div().text_sm().text_color(rgb(muted)).child(copy::tr(self.prefs.language,"只修改了导出副本。这批没有可核对的原件身份；如需清理 Chrome 原件，请先从设置中的助手导入。","Copy only: this batch has no verified original identities. To clean Chrome originals, start with the helper in Settings."))))
             .when(!self.source_details.is_empty(), |view| {
                 let lang = self.prefs.language;
                 let n=self.source_profiles.len();
                 let names=self.source_profiles.iter().take(3).map(String::as_str).collect::<Vec<_>>().join("、");
                 let more=if n>3 {format!("  +{}",n-3)} else {String::new()};
-                let summary=if lang.prefers_chinese(){format!("已核实有条目导入的用户配置：{n} 个　{names}{more}")}else{format!("Verified profiles contributing items: {n}   {names}{more}")};
+                let profiles=if lang.prefers_chinese(){format!("已核实有条目导入的用户配置：{n} 个　{names}{more}")}else{format!("Verified profiles contributing items: {n}   {names}{more}")};
+                let summary=match copy::file_receipt(lang.prefers_chinese(),&self.source_details){Some(files) if n>0=>format!("{files} · {profiles}"),Some(files)=>files,None=>profiles};
                 let shared=self.source_details.iter().filter(|r|r.is_shared_safari_store() && r.state==native_sources::SourceState::Imported).map(|r|r.browser.as_str()).collect::<BTreeSet<_>>().into_iter().collect::<Vec<_>>().join(", ");
                 view.child(div().flex().gap_2().items_center().child(div().id("imported-profile-count").role(gpui::Role::Status).aria_label(summary.clone()).flex_1().min_w_0().truncate().child(summary))
                     .child(button("source-details",if self.show_source_details {copy::tr(lang,"收起来源明细","Hide import details")} else {copy::tr(lang,"查看来源明细","Show import details")})))

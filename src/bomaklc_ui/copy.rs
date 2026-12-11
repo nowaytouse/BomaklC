@@ -5,6 +5,20 @@ use crate::native_sources::SourceState;
 
 pub(super) fn collection_label(zh: bool, collection: &str) -> &str {
     match collection {
+        "bookmark_html" => {
+            if zh {
+                "书签 HTML 文件"
+            } else {
+                "Bookmark HTML file"
+            }
+        }
+        "external_bookmarks" => {
+            if zh {
+                "外部书签"
+            } else {
+                "External bookmarks"
+            }
+        }
         "bookmarks" => {
             if zh {
                 "收藏夹"
@@ -238,6 +252,26 @@ pub fn progress(
         completed,
         total.map(|n| n.to_string()).unwrap_or_else(|| "?".into())
     )
+}
+
+pub(super) fn file_receipt(zh: bool, rows: &[crate::native_sources::SourceRow]) -> Option<String> {
+    let (files, items) = rows
+        .iter()
+        .filter(|r| {
+            r.collection == "bookmark_html"
+                && matches!(r.state, SourceState::Imported | SourceState::Empty)
+        })
+        .filter_map(|r| r.count)
+        .fold((0usize, 0u128), |(files, items), n| {
+            (files + 1, items + n as u128)
+        });
+    (files > 0).then(|| {
+        if zh {
+            format!("已读取 {files} 个书签文件，共 {items} 条书签")
+        } else {
+            format!("Read {files} bookmark files · {items} bookmarks")
+        }
+    })
 }
 
 #[cfg(test)]

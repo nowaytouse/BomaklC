@@ -1,0 +1,100 @@
+// Only the browser profile that issued these random occurrence references can resolve them.
+const sig = "<!DOCTYPE NETSCAPE-Bookmark-file-1>\n<!-- BomaklC Chrome handoff v1 -->\n";
+export const requireThat = (ok, why) => { if (!ok) throw new Error(why); };
+export async function sha(bytes) {
+  const digest = await crypto.subtle.digest("SHA-256", typeof bytes === "string" ? new TextEncoder().encode(bytes) : bytes);
+  return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2,"0")).join("");
+}
+const esc = s => String(s).replaceAll("&","&amp;").replaceAll('"',"&quot;").replaceAll("<","&lt;").replaceAll(">","&gt;");
+export function indexTree(tree) {
+  const map = new Map();
+  function visit(node, parents) {
+    if (typeof node.url === "string") {
+      requireThat(!map.has(node.id), "浏览器返回了重复的书签标识。");
+      map.set(node.id, {node, parents});
+    } else {
+      for (const child of node.children || []) visit(child, node.id === "0" ? parents : [...parents, node]);
+    }
+  }
+  for (const root of tree) visit(root, []);
+  return map;
+}
+const fingerprint = ({node:n,parents}) => sha(JSON.stringify([n.id,n.parentId,n.title,n.url,n.dateAdded,parents.map(p=>[p.id,p.title])]));
+export const parentStamp = parents => sha(JSON.stringify(parents.map(p=>[p.id,p.title])));
+const peerKey = n => JSON.stringify([n.parentId,n.title,n.url]);
+export function peerIndex(records, excluded=new Set()) {
+  const peers=new Map();
+  for(const {node} of records) if(typeof node.url==="string" && !excluded.has(node.id)){
+    const key=peerKey(node);if(!peers.has(key))peers.set(key,[]);peers.get(key).push(node.id);
+  }
+  return peers;
+}
+export const peerStamp=(peers,node)=>sha(JSON.stringify([...(peers.get(peerKey(node))||[])].sort()));
+function localLeaf({node:n,parents}) {
+  return n.syncing === false && Number.isSafeInteger(n.dateAdded) && !!n.url && !n.unmodifiable
+    && parents.every(p=>!p.unmodifiable && p.syncing === false);
+}
+function render(tree, refs, backup) {
+  function line(n) {
+    if (typeof n.url === "string") {
+      if (!refs.has(n.id)) return "";
+      const date = Number.isSafeInteger(n.dateAdded) ? ' ADD_DATE="' + Math.floor(n.dateAdded/1000) + '"' : "";
+      const ref = (backup ? ' DATA-BOMAKLC-RESTORE="' : ' DATA-BOMAKLC-REF="') + refs.get(n.id) + '"';
+      return '<DT><A HREF="' + esc(n.url) + '"' + date + ref + '>' + esc(n.title) + '</A>\n';
+    }
+    const children = (n.children || []).map(line).join("");
+    if (n.id === "0" || (backup && !children)) return children;
+    return "<DT><H3>" + esc(n.title) + "</H3>\n<DL><p>\n" + children + "</DL><p>\n";
+  }
+  const header = backup ? "<!DOCTYPE NETSCAPE-Bookmark-file-1>\n" : sig;
+  return header + '<META HTTP-EQUIV="Content-Type" CONTENT="text/html; charset=UTF-8">\n<TITLE>Bookmarks</TITLE>\n<H1>Bookmarks</H1>\n<DL><p>\n' + tree.map(line).join("") + "</DL><p>\n";
+}
+export async function capture(tree) {
+  const byId=indexTree(tree), refs=new Map();
+  requireThat(byId.size > 0, "这个配置没有可供审阅的书签。");
+  const rows=await Promise.all([...byId].map(async ([id,v])=>{
+    const ref=crypto.randomUUID(); refs.set(id,ref);
+    return {ref,id,stamp:await fingerprint(v),local:localLeaf(v)};
+  }));
+  const html=render(tree,refs,false);
+  return {html, session:{source:await sha(html), rows}};
+}
+export function validatePlan(session, plan, exportHash, retainedRefs) {
+  requireThat(session && plan?.schema==="bomaklc-source-cleanup-v1" && plan.source_sha256===session.source &&
+    plan.export_sha256===exportHash, "清单、整理后的 HTML 与本浏览器配置的最近一次绑定不匹配。");
+  requireThat(Array.isArray(plan.removed) && plan.removed.length>0, "没有手动标为移除的条目。");
+  const marked=new Set(plan.removed), candidates=session.rows.filter(r=>marked.has(r.ref));
+  requireThat(marked.size===plan.removed.length && candidates.length===marked.size, "清单含重复或不属于本次导入的标识。");
+  const kept=session.rows.filter(r=>!marked.has(r.ref));
+  requireThat(kept.length===retainedRefs.length && kept.every((r,i)=>r.ref===retainedRefs[i]), "保留项与移除项不互补；不会删除任何原始收藏。");
+  return candidates;
+}
+export async function validateLive(row, v) {
+  requireThat(row.local && v && localLeaf(v), "一条书签已丢失、受托管、处于同步状态，或无法核实本地状态。");
+  requireThat(await fingerprint(v)===row.stamp, "书签或所在文件夹在导入后有变动。请重新审阅。");
+}
+export async function preview(tree, candidates) {
+  const current=indexTree(tree), refs=new Map(), entries=[], restore=[];
+  const peers=peerIndex(current.values(),new Set(candidates.map(r=>r.id)));
+  for (const row of candidates) {
+    const v=current.get(row.id);
+    await validateLive(row,v);
+    refs.set(row.id,row.ref); entries.push({title:v.node.title,url:v.node.url,path:v.parents.map(p=>p.title)});
+    restore.push({ref:row.ref,id:row.id,parentId:v.node.parentId,stamp:await parentStamp(v.parents),peers:await peerStamp(peers,v.node)});
+  }
+  return {entries,restore,backup:render(tree,refs,true)};
+}
+// No removeTree, title/URL lookup, direct disk edits or automatic retries.
+export async function removeVerified(candidates, read, remove) {
+  let done=0;
+  try {
+    for (const row of candidates) {
+      await validateLive(row,await read(row.id));
+      await remove(row.id);
+      done++;
+    }
+  } catch(error) {
+    throw new Error("浏览器已确认移除 " + done + "/" + candidates.length + " 条，操作已停止。请核对浏览器；若要恢复，请导入本次恢复 HTML。 " + error.message);
+  }
+  return done;
+}

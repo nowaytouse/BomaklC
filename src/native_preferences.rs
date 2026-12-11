@@ -292,6 +292,8 @@ pub struct NativePreferences {
     pub font: FontChoice,
     pub grouping: GroupChoice,
     pub developer_mode: bool,
+    /// Prune empty folders only in the new review export; never touch browser folders.
+    pub remove_empty_folders: bool,
 }
 
 impl Default for NativePreferences {
@@ -308,6 +310,7 @@ impl Default for NativePreferences {
             font: FontChoice::default(),
             grouping: GroupChoice::default(),
             developer_mode: false,
+            remove_empty_folders: false,
         }
     }
 }

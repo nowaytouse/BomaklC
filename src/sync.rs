@@ -3912,13 +3912,7 @@ impl SyncEngine {
 
     /// Export bookmarks to HTML format (Netscape Bookmark File Format)
     pub(crate) fn export_bookmarks_to_html_internal(bookmarks: &[Bookmark]) -> String {
-        let mut html = String::from(
-            "<!DOCTYPE NETSCAPE-Bookmark-file-1>\n\
-             <META HTTP-EQUIV=\"Content-Type\" CONTENT=\"text/html; charset=UTF-8\">\n\
-             <TITLE>Bookmarks</TITLE>\n\
-             <H1>Bookmarks</H1>\n\
-             <DL><p>\n",
-        );
+        let mut html = String::from(exporter::NETSCAPE_HEADER);
 
         fn write_bookmark(html: &mut String, bookmark: &Bookmark, indent: usize) {
             let indent_str = "    ".repeat(indent);
@@ -6546,18 +6540,7 @@ pub async fn smart_organize_files(
 pub fn export_bookmarks_to_html(bookmarks: &[Bookmark], output_path: &str) -> Result<()> {
     let mut output = Vec::new();
 
-    // Write HTML header
-    writeln!(output, "<!DOCTYPE NETSCAPE-Bookmark-file-1>")?;
-    writeln!(output, "<!-- This is an automatically generated file.")?;
-    writeln!(output, "     It will be read and overwritten.")?;
-    writeln!(output, "     DO NOT EDIT! -->")?;
-    writeln!(
-        output,
-        "<META HTTP-EQUIV=\"Content-Type\" CONTENT=\"text/html; charset=UTF-8\">"
-    )?;
-    writeln!(output, "<TITLE>Bookmarks</TITLE>")?;
-    writeln!(output, "<H1>Bookmarks</H1>")?;
-    writeln!(output, "<DL><p>")?;
+    output.write_all(exporter::NETSCAPE_HEADER.as_bytes())?;
 
     // Write bookmarks recursively
     write_bookmarks_html_recursive(&mut output, bookmarks, 1)?;

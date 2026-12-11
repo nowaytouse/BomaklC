@@ -1,0 +1,12 @@
+{
+  "manifest_version": 3,
+  "name": "BomaklC · Original bookmark review",
+  "version": "1.0.0",
+  "description": "Local, explicitly confirmed cleanup of individual Chrome bookmarks after a verified BomaklC export.",
+  "minimum_chrome_version": "134",
+  "permissions": ["bookmarks", "storage"],
+  "optional_permissions": ["management"],
+  "action": {"default_title": "BomaklC · 原始收藏"},
+  "background": {"service_worker": "open.js"},
+  "content_security_policy": {"extension_pages":"default-src 'none'; script-src 'self'; style-src 'self'; object-src 'none'; img-src 'none'; frame-src 'none'; connect-src 'none'; base-uri 'none'; form-action 'none'"}
+}

@@ -104,6 +104,9 @@ check_bundle() {
         [[ -f "$executable" && ! -L "$executable" && -x "$executable" ]] || fail "Missing executable: $executable"
     done
     [[ -s "$bundle/Contents/Resources/AppIcon.icns" ]] || fail 'The app icon is missing or empty.'
+    for asset in manifest.json open.js bookmarks.mjs review.mjs review.html review.css; do
+        [[ -s "$bundle/Contents/Resources/browser-helper/$asset" ]] || fail "Missing Chrome helper file: $asset"
+    done
     codesign --verify --strict "$bundle/Contents/Resources/bsync"
     codesign --verify --deep --strict "$bundle"
 }
@@ -120,6 +123,10 @@ mkdir -p "$candidate/Contents/MacOS" "$resources" "$iconset"
 cp "$root/packaging/macos/Info.plist" "$candidate/Contents/Info.plist"
 cp "$target/release/bomaklc" "$candidate/Contents/MacOS/bomaklc"
 cp "$target/release/browser-bookmark-sync" "$resources/bsync"
+mkdir "$resources/browser-helper"
+for asset in manifest.json open.js bookmarks.mjs review.mjs review.html review.css; do
+    cp "$root/browser-helper/$asset" "$resources/browser-helper/$asset"
+done
 for size in 16 32 128 256 512; do
     sips -z "$size" "$size" "$root/assets/branding/bomaklc-symbol.png" --out "$iconset/icon_${size}x${size}.png" >/dev/null
     sips -z "$((size * 2))" "$((size * 2))" "$root/assets/branding/bomaklc-symbol.png" --out "$iconset/icon_${size}x${size}@2x.png" >/dev/null

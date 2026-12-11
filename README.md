@@ -98,7 +98,13 @@ Automatic AI organization is not part of the current product. If a future releas
 
 ## Native desktop review GUI
 
-Open **BomaklC.app** in the repository root. The default window is a Rust GPUI workspace: sources and controls on the left, the collection and review decisions on the right. Start with **Sample** to try the workflow without reading a browser. Export creates a new HTML file; simply marking a row does not change browser data. Network checks are opt-in. Conservative scheduling uses up to two requests concurrently; extra-gentle uses one. Both retain host pacing and server cooldowns.
+Open **BomaklC.app** in the repository root. Home offers browser import, file import, a synthetic sample and a way back to the current review. Returning Home never discards marks or stops a check. The current batch shows its last observed phase and target count; choose **Update check status** for a fresh reading. While it owns its input you can still review and change settings, but cannot replace its source. Settings groups appearance, language, list density, scan pacing, network controls and export options. Network checks remain opt-in.
+
+**Combine local files…** stages multiple bookmark HTML files without looking up any browser profile. You can also add files alongside selected browser collections in the source picker. Confirm to append; cancel or correct a bad file without losing your review. **Open bookmark HTML…** opens one file as its own review instead.
+
+**Export copy** writes a new Netscape bookmark HTML file for browser import; empty folders are preserved unless you enable **Prune empty folders on export**. This includes folders that become empty after their last bookmark is removed. The source stays unchanged.
+
+**Optional original cleanup (Chrome 134+, bookmarks only):** In Settings, show the bundled Chrome helper folder and load it as an unpacked extension in the intended Chrome profile. Use that helper to export a bound HTML, then open that single file in BomaklC. Mark the exact entries to remove, export the reviewed copy, and save the separate original-cleanup plan. In the same Chrome profile the helper verifies both files and matches exact bookmark identities. Review the candidates, save and verify the separate recovery HTML, and explicitly confirm before deleting. Use the helper to undo the last completed removal in the original folders. If interrupted, inspect the browser before importing the recovery HTML manually. Restored bookmarks receive new internal IDs. The helper blocks synced, managed, changed or unverified entries. Chrome cannot detect every external synchronization program: if unsure, do not proceed. Ordinary HTML, mixed imports, Safari and reading lists have no verified original identity for this feature and remain copy-only.
 
 Existing preferences, batches and green memory stay at their original local storage location.
 
@@ -139,7 +145,7 @@ Select bookmarks to keep or remove and export a new HTML copy. The original HTML
 
 
 
-On macOS, **Start check** prepares a private, fresh input copy and database, then uses the existing launchd supervisor. The scan is independent of both this window and ChatGPT, with no overall deadline. The App bundle must include its `bsync` engine and Python 3 is required. Network settings offer a local HTTP proxy (default `http://127.0.0.1:6152`, configurable host/port) or explicit direct routing that does not inherit environment proxies, plus a 5–60 second request timeout. **Check proxy port** only tests a local TCP listener; success is not proof of working HTTP proxying or internet access. The chosen timeout, route and hashed DNS policy are snapshotted into each batch and revalidated before its worker starts. Applying new preferences never reconfigures an existing scan.
+On macOS, **Start check** prepares a private, fresh input copy and database, then uses the existing launchd supervisor. The scan is independent of both this window and ChatGPT, with no overall deadline. The App bundle must include its `bsync` engine and Python 3 is required. Network settings offer a local HTTP proxy (default `http://127.0.0.1:6152`, configurable host/port) or explicit direct routing that does not inherit environment proxies, plus a 5–60 second request timeout. The chosen timeout, route and hashed DNS policy are snapshotted into each batch and revalidated before its worker starts. Applying new preferences never reconfigures an existing scan.
 
 Direct checks offer automatic DNS evidence routing (AliDNS for Chinese domains, Cloudflare otherwise), Cloudflare-first or AliDNS-first, and an optional backup path on temporary primary failure. Cloudflare falls back to AliDNS and vice versa. These are encrypted DoH diagnostics for failed sites, not replacement DNS for HTTP requests or changes to system DNS. NXDOMAIN confirmation always keeps two distinct providers, even if error fallback is disabled. One temporary failure followed by one NXDOMAIN is not two-provider death confirmation. Old external policy JSON defaults to no temporary-error fallback; GUI defaults enable it for new batches only. Proxy mode does not run independent direct DNS probes; the UI makes the saved DNS choice inactive until direct mode is selected. Both schedules retain slow mode, curl confirmation and full target coverage. Choose extra-gentle to reduce concurrency from two to one.
 
@@ -150,7 +156,7 @@ Health results are historical evidence, not a live guarantee; results older than
 
 ## Safety boundaries
 
-- No browser-profile write-back or cloud sync.
+- The app does not write browser profile files or change cloud sync. The separate, explicitly enabled Chrome helper uses the browser’s bookmark API for user-confirmed originals only.
 - No automatic destructive deletion from a single check.
 - No password, cookie, history, download, or extension export.
 - Quarantine is a review boundary; only a separately approved apply step may remove entries from a generated copy.

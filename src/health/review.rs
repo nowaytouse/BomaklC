@@ -1,4 +1,5 @@
 //! Native review model for exported HTML copies. Manual decisions never change health verdicts.
+mod netscape;
 
 use anyhow::{ensure, Context, Result};
 use chrono::Utc;
@@ -59,9 +60,11 @@ pub struct ReviewAudit {
     pub input_path: PathBuf,
     pub input_hash: String,
     pub output_path: PathBuf,
+    pub output_hash: String,
     pub source_count: usize,
     pub retained_count: usize,
     pub removed_count: usize,
+    pub empty_folders_removed: usize,
     pub removed_items: Vec<ReviewItem>,
 }
 
@@ -101,6 +104,16 @@ impl ReviewDocument {
         output: &Path,
         confirm: bool,
     ) -> Result<ReviewAudit> {
+        self.export_copy_with_options(decisions, output, confirm, false)
+    }
+
+    pub fn export_copy_with_options(
+        &self,
+        decisions: &BTreeMap<usize, Decision>,
+        output: &Path,
+        confirm: bool,
+        remove_empty_folders: bool,
+    ) -> Result<ReviewAudit> {
         ensure!(
             confirm,
             "explicit confirmation is required to export a reviewed copy"
@@ -130,7 +143,7 @@ impl ReviewDocument {
             "input copy changed since review began"
         );
         let source = std::str::from_utf8(&input_bytes).context("exported HTML must be UTF-8")?;
-        let mut document = Html::parse_document(source);
+        let document = Html::parse_document(source);
         let anchors = selector("a[href]")?;
         let headings = selector("h3")?;
         let before_headings = document
@@ -143,7 +156,7 @@ impl ReviewDocument {
             "input bookmark count changed"
         );
         let mut retained = Vec::new();
-        let mut remove_ids = Vec::new();
+        let mut omitted = Vec::new();
         let mut removed_items = Vec::new();
         for (id, anchor) in document.select(&anchors).enumerate() {
             ensure!(
@@ -151,31 +164,33 @@ impl ReviewDocument {
                 "input bookmark order changed"
             );
             if decisions.get(&id) == Some(&Decision::Remove) {
-                remove_ids.push(anchor.id());
+                omitted.push(anchor);
                 removed_items.push(self.items[id].clone());
             } else {
                 retained.push(before[id].clone());
             }
         }
-        for id in remove_ids {
-            document
-                .tree
-                .get_mut(id)
-                .context("review anchor disappeared")?
-                .detach();
-        }
-        let output_html = document.html();
+        let (records, empty_folders_removed) =
+            netscape::records(&document, &omitted, remove_empty_folders)?;
+        let output_html = format!(
+            "{}{records}</DL><p>\n",
+            crate::sync::exporter::NETSCAPE_HEADER
+        );
         let verified = Html::parse_document(&output_html);
         ensure!(
             snapshot(&verified, &anchors) == retained,
             "retained bookmark URL or metadata changed"
         );
+        let after_headings = verified
+            .select(&headings)
+            .map(|h| h.html())
+            .collect::<Vec<_>>();
+        let mut original = before_headings.iter();
         ensure!(
-            verified
-                .select(&headings)
-                .map(|h| h.html())
-                .collect::<Vec<_>>()
-                == before_headings,
+            after_headings.len() + empty_folders_removed == before_headings.len()
+                && after_headings
+                    .iter()
+                    .all(|heading| original.any(|h| h == heading)),
             "folder metadata changed"
         );
         let audit = ReviewAudit {
@@ -184,6 +199,8 @@ impl ReviewDocument {
             input_path: self.input_path.clone(),
             input_hash: self.input_hash.clone(),
             output_path: output.to_path_buf(),
+            output_hash: blake3::hash(output_html.as_bytes()).to_hex().to_string(),
+            empty_folders_removed,
             source_count: self.items.len(),
             retained_count: retained.len(),
             removed_count: removed_items.len(),
@@ -210,6 +227,12 @@ impl ReviewDocument {
         }
         Ok(audit)
     }
+}
+
+/// Safe, ordered records for assembling an in-memory/local workspace from several exports.
+#[cfg(feature = "gpui-ui")]
+pub(crate) fn netscape_bookmark_fragment(doc: &Html) -> Result<String> {
+    Ok(netscape::records(doc, &[], false)?.0)
 }
 
 pub fn audit_path_for(output: &Path) -> PathBuf {
@@ -302,32 +325,40 @@ fn collect_items(
 }
 
 fn folder_path(anchor: ElementRef<'_>) -> Vec<String> {
-    // Netscape exports place each folder's H3 immediately before its nested DL.
+    folder_headings(anchor)
+        .iter()
+        .map(|h| h.text().collect())
+        .collect()
+}
+
+fn preceding_record(el: ElementRef<'_>) -> Option<ElementRef<'_>> {
+    let previous = el
+        .prev_siblings()
+        .filter_map(ElementRef::wrap)
+        .find(|e| !matches!(e.value().name(), "p" | "dd"))?;
+    match previous.value().name() {
+        "h3" | "a" => Some(previous),
+        "dt" => previous
+            .child_elements()
+            .find(|e| matches!(e.value().name(), "h3" | "a")),
+        _ => None,
+    }
+}
+
+fn folder_headings(anchor: ElementRef<'_>) -> Vec<ElementRef<'_>> {
     let mut path = Vec::new();
     for list in anchor.ancestors().filter_map(ElementRef::wrap) {
         if list.value().name() != "dl" {
             continue;
         }
-        let mut sibling = list.prev_sibling();
-        while let Some(node) = sibling {
-            sibling = node.prev_sibling();
-            let Some(element) = ElementRef::wrap(node) else {
-                continue;
-            };
-            let heading = if element.value().name() == "h3" {
-                Some(element)
-            } else if element.value().name() == "dt" {
-                element
-                    .children()
-                    .filter_map(ElementRef::wrap)
-                    .find(|child| child.value().name() == "h3")
-            } else {
-                None
-            };
-            if let Some(heading) = heading {
-                path.push(heading.text().collect());
-            }
-            break;
+        let heading = preceding_record(list).or_else(|| {
+            list.parent()
+                .and_then(ElementRef::wrap)
+                .filter(|p| p.value().name() == "dd")
+                .and_then(preceding_record)
+        });
+        if let Some(heading) = heading.filter(|h| h.value().name() == "h3") {
+            path.push(heading);
         }
     }
     path.reverse();

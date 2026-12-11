@@ -39,6 +39,8 @@ pub mod native_scan;
 #[cfg(feature = "gpui-ui")]
 pub mod native_sources;
 pub mod scheduler;
+#[cfg(feature = "gpui-ui")]
+pub mod source_cleanup;
 pub mod sync;
 pub mod sync_flags;
 pub mod url_checker;

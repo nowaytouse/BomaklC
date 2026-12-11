@@ -1,0 +1,144 @@
+//! Write the browser interchange dialect, not an HTML5 serialization of its repaired DOM.
+use super::{folder_headings, preceding_record, selector};
+use anyhow::{ensure, Result};
+use scraper::{ElementRef, Html};
+use std::{
+    collections::{HashMap, HashSet},
+    fmt::Write,
+};
+
+fn escaped(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\r', "&#13;")
+        .replace('\n', "&#10;")
+}
+
+fn attributes(out: &mut String, entry: ElementRef<'_>) -> Result<()> {
+    // Some line-oriented readers require HREF to be the first attribute.
+    if let Some(href) = entry.attr("href") {
+        write!(out, " HREF=\"{}\"", escaped(href))?;
+    }
+    for (name, value) in entry.value().attrs().filter(|(n, _)| *n != "href") {
+        ensure!(
+            name.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-_:.".contains(&b))
+                && !name.starts_with("on")
+                && name != "style",
+            "unsupported bookmark attribute: {name}"
+        );
+        write!(out, " {}=\"{}\"", name.to_ascii_uppercase(), escaped(value))?;
+    }
+    Ok(())
+}
+
+fn description_text(entry: ElementRef<'_>) -> Result<String> {
+    // A DD may wrap the following folder's DL (HTML5 tree construction). Do not copy its links as prose.
+    let mut parts = Vec::new();
+    let mut pending = entry.children().rev().collect::<Vec<_>>();
+    while let Some(node) = pending.pop() {
+        if let Some(text) = node.value().as_text() {
+            parts.push(text.to_string());
+        }
+        if let Some(el) = ElementRef::wrap(node) {
+            match el.value().name() {
+                "dl" | "dt" | "dd" => continue,
+                "a" | "h3" => {
+                    anyhow::bail!("a bookmark description contains nested bookmark markup")
+                }
+                "br" => parts.push("\n".to_owned()),
+                _ => pending.extend(el.children().rev()),
+            }
+        }
+    }
+    Ok(parts.concat().trim().to_owned())
+}
+
+pub(super) fn records(
+    document: &Html,
+    omitted: &[ElementRef<'_>],
+    remove_empty: bool,
+) -> Result<(String, usize)> {
+    let omitted = omitted.iter().map(|el| el.id()).collect::<HashSet<_>>();
+    let mut descriptions = HashMap::new();
+    for dd in document.select(&selector("dd")?) {
+        let text = description_text(dd)?;
+        if text.is_empty() {
+            continue;
+        }
+        let owner = preceding_record(dd)
+            .ok_or_else(|| anyhow::anyhow!("bookmark description has no identifiable owner"))?;
+        ensure!(
+            descriptions.insert(owner.id(), text).is_none(),
+            "multiple descriptions cannot be attributed to one bookmark record"
+        );
+    }
+    let entries = selector("h3, a[href], hr")?;
+    let mut occupied = HashSet::new();
+    if remove_empty {
+        for el in document.select(&entries) {
+            if omitted.contains(&el.id()) {
+                continue;
+            }
+            if el.value().name() == "h3" && !descriptions.contains_key(&el.id()) {
+                continue;
+            }
+            occupied.insert(el.id());
+            occupied.extend(folder_headings(el).iter().map(|h| h.id()));
+        }
+    }
+    let mut stack: Vec<ElementRef<'_>> = Vec::new();
+    let mut out = String::new();
+    let mut pruned = 0;
+    for el in document.select(&entries) {
+        if omitted.contains(&el.id()) {
+            continue;
+        }
+        let name = el.value().name();
+        if name == "h3" && remove_empty && !occupied.contains(&el.id()) {
+            pruned += 1;
+            continue;
+        }
+        let parents = folder_headings(el);
+        // Folders with identical names remain distinct because IDs refer to DOM occurrences.
+        let common = stack
+            .iter()
+            .zip(&parents)
+            .take_while(|(x, y)| x.id() == y.id())
+            .count();
+        ensure!(
+            common == parents.len(),
+            "bookmark hierarchy could not be represented without moving an entry"
+        );
+        for _ in stack.drain(common..) {
+            out.push_str("</DL><p>\n");
+        }
+        match name {
+            "a" | "h3" => {
+                let tag = if name == "a" { "A" } else { "H3" };
+                write!(out, "<DT><{tag}")?;
+                attributes(&mut out, el)?;
+                writeln!(out, ">{}</{tag}>", escaped(&el.text().collect::<String>()))?;
+                if let Some(text) = descriptions.get(&el.id()) {
+                    writeln!(out, "<DD>{}", escaped(text))?;
+                }
+                if name == "h3" {
+                    out.push_str("<DL><p>\n");
+                    stack.push(el);
+                }
+            }
+            "hr" => {
+                out.push_str("<HR");
+                attributes(&mut out, el)?;
+                out.push_str(">\n");
+            }
+            _ => unreachable!(),
+        }
+    }
+    for _ in stack {
+        out.push_str("</DL><p>\n");
+    }
+    Ok((out, pruned))
+}

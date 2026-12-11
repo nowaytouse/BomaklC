@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BomaklC · 原始收藏</title><link rel="stylesheet" href="review.css">
+<main><header><small>BomaklC　/　Chrome 本地助手</small><h1>审阅后，再移除原始收藏</h1>
+<p>仅适用于当前 Google Chrome 配置的普通书签。导出不删除；同步条目、托管条目、阅读列表和无法确认来源的条目不参与删除。</p></header>
+<section><h2>1　从当前配置开始</h2><p>保存带绑定的完整 HTML；在 BomaklC 打开它，亲自标记要移除的条目，再导出整理后的 HTML 和原始项清理清单。新的绑定将取代本配置先前的绑定。</p>
+<button id="capture">保存绑定 HTML…</button></section>
+<section><h2>2　核对整理结果</h2><p>选择刚从 BomaklC 得到的两个文件。只涉及清单中明确移除的副本；即使网址相同，其他副本也不会因此被选中。</p>
+<button id="plan">选择清理清单 JSON…</button> <span id="plan-name"></span><br>
+<button id="clean">选择整理后的 HTML…</button> <span id="clean-name"></span><br>
+<button id="check">检查并预览</button>
+<ul id="items" aria-label="拟从当前配置移除的书签"></ul></section>
+<section><h2>3　保存恢复文件，再确认</h2><p>恢复 HTML 只含本次拟移除的条目、标题和文件夹。可通过浏览器的「导入书签」恢复这些收藏，但不会恢复浏览器内部 ID。不要覆盖已有文件。</p>
+<button id="backup" disabled>另存恢复 HTML…</button>
+<p>Chrome 只能报告其内置账户的逐项同步状态。助手会检查其他启用的书签扩展；不能检测浏览器外的同步工具。若不确定，请不要继续。</p>
+<label><input type="checkbox" id="external"> 我已确认本机没有其他程序或脚本同步这些收藏。</label>
+<label>输入上方预览的移除条数确认：<input id="count" inputmode="numeric" autocomplete="off" size="6"></label>
+<button id="remove" class="danger" disabled>从当前 Chrome 配置移除已标记条目</button></section>
+<section><h2>撤销本次移除</h2><p>完整移除后，可用相同恢复文件将书签重新建回原文件夹。只适用于本配置最近一次完整操作；若文件夹已变化、另有相同收藏可能已恢复或云状态不明，助手会停止。</p>
+<button id="restore">选择恢复 HTML 并预览…</button>
+<label><input id="restore-external" type="checkbox"> 我已核实没有外部同步，也没有自行恢复这些收藏。</label>
+<label>输入要恢复的条数：<input id="restore-count" inputmode="numeric" autocomplete="off" size="6"></label>
+<button id="restore-apply" disabled>将已核对条目恢复到原文件夹</button></section>
+<p id="status" role="status" aria-live="polite">尚未更改任何原始书签。</p>
+</main><script type="module" src="review.mjs"></script></html>

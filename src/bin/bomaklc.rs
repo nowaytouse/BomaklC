@@ -8,7 +8,8 @@ use std::path::PathBuf;
     about = "Review bookmarks and reading lists, then export one clean HTML copy"
 )]
 struct Args {
-    #[arg(long)]
+    /// Open an exported HTML file or an existing check directory. Never starts a check.
+    #[arg(long, value_name = "HTML_OR_CHECK_FOLDER")]
     input: Option<PathBuf>,
     #[arg(long)]
     db: Option<PathBuf>,

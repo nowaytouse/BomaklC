@@ -10,18 +10,17 @@ use std::path::Path;
 
 pub struct ReportExporter;
 
+pub(crate) const NETSCAPE_HEADER: &str = concat!(
+    "<!DOCTYPE NETSCAPE-Bookmark-file-1>\n",
+    "<META HTTP-EQUIV=\"Content-Type\" CONTENT=\"text/html; charset=UTF-8\">\n",
+    "<TITLE>Bookmarks</TITLE>\n<H1>Bookmarks</H1>\n<DL><p>\n",
+);
+
 impl ReportExporter {
     /// Export high-fidelity original HTML preserving complete tree hierarchy
     pub fn export_original_html(tree: &BookmarkTree, output_path: &Path) -> Result<()> {
         let mut output = Vec::new();
-        writeln!(output, "<!DOCTYPE NETSCAPE-Bookmark-file-1>")?;
-        writeln!(
-            output,
-            "<META HTTP-EQUIV=\"Content-Type\" CONTENT=\"text/html; charset=UTF-8\">"
-        )?;
-        writeln!(output, "<TITLE>Original Bookmarks Backup</TITLE>")?;
-        writeln!(output, "<H1>Bookmarks Backup (Original Preserved)</H1>")?;
-        writeln!(output, "<DL><p>")?;
+        output.write_all(NETSCAPE_HEADER.as_bytes())?;
 
         for root in &tree.roots {
             Self::write_node_html(&mut output, root, 1)?;
@@ -37,14 +36,7 @@ impl ReportExporter {
         output_path: &Path,
     ) -> Result<()> {
         let mut output = Vec::new();
-        writeln!(output, "<!DOCTYPE NETSCAPE-Bookmark-file-1>")?;
-        writeln!(
-            output,
-            "<META HTTP-EQUIV=\"Content-Type\" CONTENT=\"text/html; charset=UTF-8\">"
-        )?;
-        writeln!(output, "<TITLE>Deduplicated Bookmarks</TITLE>")?;
-        writeln!(output, "<H1>Bookmarks (Exact URL Deduplicated)</H1>")?;
-        writeln!(output, "<DL><p>")?;
+        output.write_all(NETSCAPE_HEADER.as_bytes())?;
 
         for canonical in canonicals {
             let primary = &canonical.primary;

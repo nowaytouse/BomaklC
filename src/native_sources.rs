@@ -245,6 +245,8 @@ pub fn rows_from_report(report: &Value) -> Vec<SourceRow> {
                 "reading_list"
             } else if historical {
                 "historical_backup"
+            } else if source_type == "HTML Bookmark File" {
+                "bookmark_html"
             } else {
                 "external_bookmarks"
             };
