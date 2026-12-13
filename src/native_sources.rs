@@ -37,7 +37,35 @@ pub struct SourceRow {
     pub detail: String,
 }
 
+/// Only the interactive importer creates these ranges. Never trust a supplied
+/// report or parse a browser identity out of an arbitrary folder title.
+#[derive(Clone, Debug)]
+pub(crate) struct Span {
+    pub start: usize,
+    pub len: usize,
+    pub browser: String,
+    pub profile: String,
+    pub kind: &'static str,
+}
+
+impl Span {
+    pub fn file(start: usize, len: usize, path: &Path) -> Self {
+        Self {
+            start,
+            len,
+            browser: path
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned(),
+            profile: String::new(),
+            kind: "file",
+        }
+    }
+}
+
 pub struct BrowserImport {
+    pub(crate) profiles: Vec<crate::source_cleanup::native::Profile>,
     pub document: ReviewDocument,
     /// Retain this while the document is open; no browser source is writable.
     pub directory: tempfile::TempDir,
@@ -104,6 +132,7 @@ pub(crate) fn collect_selected_browser_copy_with_issues(
         .enable_all()
         .build()
         .context("create browser-import worker runtime")?;
+    let mut profiles = Vec::new();
     runtime.block_on(async {
         let (extra, reports) = reading_list::collect_installed_lists_cancellable(
             "all",
@@ -117,7 +146,7 @@ pub(crate) fn collect_selected_browser_copy_with_issues(
         SyncEngine::new()?
             .with_import_cancellation(cancellation.clone())
             .with_import_installations(bookmarks)
-            .export_to_html_with_report(
+            .export_inspecting_snapshots(
                 None,
                 html_path,
                 Some(json_path),
@@ -130,12 +159,17 @@ pub(crate) fn collect_selected_browser_copy_with_issues(
                 },
                 extra,
                 reports,
+                |inventory, offset| {
+                    profiles = crate::source_cleanup::native::capture(inventory, offset);
+                },
             )
             .await
             .context("export isolated browser/Profile bookmark copies")
     })?;
     cancellation.check()?;
-    let document = ReviewDocument::load(&html, None, Some(&report_path))?;
+    let mut document = ReviewDocument::load(&html, None, Some(&report_path))?;
+    // A source mapping failure must not disable ordinary copy-only import.
+    document.origins = imported_ranges(&document).unwrap_or_default();
     cancellation.check()?;
     let sources = document
         .coverage
@@ -143,12 +177,87 @@ pub(crate) fn collect_selected_browser_copy_with_issues(
         .map(rows_from_report)
         .unwrap_or_default();
     validate_import_read_results(&document, &sources)?;
+    profiles.retain(|profile| profile.matches(&document));
     cancellation.check()?;
     Ok(BrowserImport {
+        profiles,
         document,
         directory,
         sources,
     })
+}
+
+fn imported_ranges(doc: &ReviewDocument) -> Result<Vec<Span>> {
+    let report = doc.coverage.as_ref().context("Missing import report")?;
+    let sources = report.get("sources").unwrap_or(report);
+    let mut ranges = Vec::new();
+    let mut pos = 0usize;
+    // SyncEngine writes reading lists first, then profile folders in inventory
+    // order. The UI summary is sorted for display and must not be used here.
+    let mut add = |browser: String,
+                   profile: String,
+                   kind: &'static str,
+                   len: usize,
+                   wrapper: Option<String>|
+     -> Result<()> {
+        if len == 0 {
+            return Ok(());
+        }
+        let end = pos.checked_add(len).context("Invalid import count")?;
+        let items = doc.items.get(pos..end).context("Missing imported items")?;
+        anyhow::ensure!(
+            items.iter().all(|b| b.path.first() == wrapper.as_ref()),
+            "Import order does not match source inventory"
+        );
+        ranges.push(Span {
+            start: pos,
+            len,
+            browser,
+            profile,
+            kind,
+        });
+        pos = end;
+        Ok(())
+    };
+    for r in sources["external_files_and_directories"]
+        .as_array()
+        .into_iter()
+        .flatten()
+    {
+        if r["source_type"] == "reading_list" && r["status"] == "complete" {
+            add(
+                text(r, "browser", ""),
+                external_profile_name(r, sources),
+                "reading",
+                number(r, "bookmark_count").unwrap_or_default(),
+                None,
+            )?;
+        }
+    }
+    for b in sources["installed_browsers"]
+        .as_array()
+        .into_iter()
+        .flatten()
+    {
+        let browser = text(b, "browser_name", "");
+        for p in b["profiles"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|p| p["read_success"] == true)
+        {
+            let wrapper = format!("{browser} ({})", text(p, "profile_name", ""));
+            add(
+                browser.clone(),
+                profile_name(p),
+                "bookmarks",
+                number(p, "bookmark_count").unwrap_or_default(),
+                Some(wrapper),
+            )?;
+        }
+    }
+    anyhow::ensure!(pos == doc.items.len(), "Missing source inventory");
+    Ok(ranges)
 }
 
 fn validate_import_read_results(document: &ReviewDocument, sources: &[SourceRow]) -> Result<()> {
@@ -477,6 +586,69 @@ mod tests {
     use super::*;
 
     #[test]
+    fn automatic_plans_are_profile_scoped_and_clones_are_ambiguous() -> Result<()> {
+        use crate::data_types::models::{BrowserInstallation, BrowserKind};
+        use crate::health::review::Decision;
+        use crate::source_cleanup::Request;
+        use std::fs;
+        let tmp = tempfile::tempdir()?;
+        let store = tmp.path().join("browser");
+        let import = || {
+            collect_selected_browser_copy(
+                vec![BrowserInstallation {
+                    name: "Brave".into(),
+                    kind: BrowserKind::Chromium("Brave".into()),
+                    channel: None,
+                    root_path: store.clone(),
+                }],
+                vec![],
+                &Cancellation::default(),
+            )
+        };
+        for (profile, date) in [
+            ("Default", "13300000000000000"),
+            ("Profile 2", "13400000000000000"),
+        ] {
+            let path = store.join(profile);
+            fs::create_dir_all(&path)?;
+            let leaf = |id: &str| serde_json::json!({"id":id,"type":"url","url":"https://fixture.invalid/","name":"Twin","date_added":date});
+            let data = serde_json::json!({"roots":{"bookmark_bar":{"id":"1","name":"Bar","type":"folder","children":[leaf("4"),leaf("5")]}}});
+            fs::write(path.join("Bookmarks"), serde_json::to_vec(&data)?)?;
+        }
+        let batch = import()?;
+        assert_eq!(batch.profiles.len(), 2);
+        let doc = &batch.document;
+        let profile = &batch.profiles[1];
+        let start = profile.range().start;
+        let audit = doc.export_copy(
+            &std::collections::BTreeMap::from([(start, Decision::Remove)]),
+            &tmp.path().join("clean.html"),
+            true,
+        )?;
+        let migrated = Request::for_profile(doc, &audit, true, Some(profile))?;
+        let marked = Request::for_profile(doc, &audit, false, Some(profile))?;
+        assert_eq!(migrated.rows, [start + 1]);
+        assert_eq!(marked.rows, [start]);
+        for r in [migrated, marked] {
+            assert!(r.directory.join("plan.json").is_file());
+            assert_eq!(
+                ReviewDocument::load(&r.directory.join("Recovery.html"), None, None)?
+                    .items
+                    .len(),
+                1
+            );
+        }
+        fs::write(&audit.output_path, "changed")?;
+        assert!(Request::for_profile(doc, &audit, true, Some(profile)).is_err());
+        fs::copy(
+            store.join("Default/Bookmarks"),
+            store.join("Profile 2/Bookmarks"),
+        )?;
+        assert!(import()?.profiles.is_empty());
+        Ok(())
+    }
+
+    #[test]
     fn selected_bookmarks_keep_duplicate_occurrences_without_reading_other_stores() -> Result<()> {
         use crate::data_types::models::{BrowserInstallation, BrowserKind};
         let temp = tempfile::tempdir()?;
@@ -503,6 +675,7 @@ mod tests {
         let before = std::fs::read(&selected_file)?;
         let result = collect_selected_browser_copy(selected, Vec::new(), &Cancellation::default())?;
         assert_eq!(result.document.items.len(), 4);
+        assert_eq!(result.document.origins.len(), 4);
         assert_eq!(std::fs::read(&selected_file)?, before);
         assert_eq!(std::fs::read(&unselected)?, b"not a bookmark file");
         assert_eq!(
@@ -540,6 +713,7 @@ mod tests {
         let result =
             collect_selected_browser_copy(Vec::new(), vec![safari], &Cancellation::default())?;
         assert_eq!(result.document.items.len(), 1);
+        assert_eq!(result.document.origins[0].kind, "reading");
         assert!(result
             .sources
             .iter()

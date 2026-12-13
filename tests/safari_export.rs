@@ -1,4 +1,4 @@
-use browser_bookmark_sync::health::review::{Decision, ReviewDocument};
+use browser_bookmark_sync::health::review::{Decision, FolderMode, ReviewDocument};
 use std::{collections::BTreeMap, fs};
 
 #[test]
@@ -101,6 +101,51 @@ fn apple_reader_imports_reviewed_file_without_touching_a_browser_profile() -> an
             ["end"]
         ])
     );
+    Ok(())
+}
+
+#[test]
+fn organized_copy_respects_folder_identity_and_separator_sections() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let input = dir.path().join("in.html");
+    let out = dir.path().join("out.html");
+    fs::write(
+        &input,
+        r#"<DL>
+<HR>
+<DT><H3>Z</H3><DL><DT><H3>Nested</H3><DL><DT><A HREF="https://a.invalid/">A</A></DL></DL>
+<DT><H3>A</H3><DL><DT><A HREF="https://b.invalid/">B</A></DL>
+<DT><H3>Z</H3><DL><DT><H3>Nested</H3><DL><DT><A HREF="https://c.invalid/">C</A></DL></DL>
+<DT><H3 DATA-FOLDER="pinned">Z</H3><DL><DT><A HREF="https://d.invalid/">D</A></DL>
+<DT><H3>Z</H3><DD>Keep even without bookmarks<DL></DL>
+<HR><HR>
+<DT><H3>Z</H3><DL><DT><A HREF="https://e.invalid/">E</A></DL>
+<HR>
+</DL>"#,
+    )?;
+    let doc = ReviewDocument::load(&input, None, None)?;
+    let audit = doc.export_copy_with_layout(&BTreeMap::new(), &out, true, FolderMode::Organize)?;
+    assert_eq!((audit.folders_merged, audit.separators_removed), (2, 3));
+    let html = fs::read_to_string(&out)?;
+    assert_eq!(html.matches("<HR>").count(), 1);
+    assert_eq!(html.matches(">Z</H3>").count(), 4);
+    assert!(html.contains("DATA-FOLDER=\"pinned\""));
+    assert!(html.contains("Keep even without bookmarks"));
+    let reopened = ReviewDocument::load(&out, None, None)?;
+    assert_eq!(
+        reopened
+            .items
+            .iter()
+            .map(|b| b.title.as_str())
+            .collect::<Vec<_>>(),
+        ["B", "A", "C", "D", "E"]
+    );
+    assert_eq!(reopened.items[2].path, ["Z", "Nested"]);
+    let second = dir.path().join("again.html");
+    let again =
+        reopened.export_copy_with_layout(&BTreeMap::new(), &second, true, FolderMode::Organize)?;
+    assert_eq!((again.folders_merged, again.separators_removed), (0, 0));
+    assert_eq!(fs::read_to_string(second)?, html);
     Ok(())
 }
 

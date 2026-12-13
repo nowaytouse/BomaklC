@@ -62,8 +62,8 @@ async-trait = "0.1"
 tempfile = "3.27.0"
 
 # Native review window; no browser engine or local web server.
-gpui = { package = "gpui-fast", version = "=0.1.16", optional = true }
-gpui_platform = { package = "gpui-fast-platform", version = "=0.1.16", features = ["font-kit", "x11", "wayland", "runtime_shaders"], optional = true }
+gpui = { package = "gpui-fast", version = "0.1.22", optional = true }
+gpui_platform = { package = "gpui-fast-platform", version = "0.1.22", features = ["font-kit", "x11", "wayland", "runtime_shaders"], optional = true }
 
 # SQLite for Firefox-based browsers (latest)
 rusqlite = { version = "0.43.0", features = ["backup", "bundled"] }

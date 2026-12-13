@@ -1,25 +1,88 @@
-<!DOCTYPE html>
-<html lang="zh-CN"><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>BomaklC · 原始收藏</title><link rel="stylesheet" href="review.css">
-<main><header><small>BomaklC　/　Chrome 本地助手</small><h1>审阅后，再移除原始收藏</h1>
-<p>仅适用于当前 Google Chrome 配置的普通书签。导出不删除；同步条目、托管条目、阅读列表和无法确认来源的条目不参与删除。</p></header>
-<section><h2>1　从当前配置开始</h2><p>保存带绑定的完整 HTML；在 BomaklC 打开它，亲自标记要移除的条目，再导出整理后的 HTML 和原始项清理清单。新的绑定将取代本配置先前的绑定。</p>
-<button id="capture">保存绑定 HTML…</button></section>
-<section><h2>2　核对整理结果</h2><p>选择刚从 BomaklC 得到的两个文件。只涉及清单中明确移除的副本；即使网址相同，其他副本也不会因此被选中。</p>
-<button id="plan">选择清理清单 JSON…</button> <span id="plan-name"></span><br>
-<button id="clean">选择整理后的 HTML…</button> <span id="clean-name"></span><br>
-<button id="check">检查并预览</button>
-<ul id="items" aria-label="拟从当前配置移除的书签"></ul></section>
-<section><h2>3　保存恢复文件，再确认</h2><p>恢复 HTML 只含本次拟移除的条目、标题和文件夹。可通过浏览器的「导入书签」恢复这些收藏，但不会恢复浏览器内部 ID。不要覆盖已有文件。</p>
-<button id="backup" disabled>另存恢复 HTML…</button>
-<p>Chrome 只能报告其内置账户的逐项同步状态。助手会检查其他启用的书签扩展；不能检测浏览器外的同步工具。若不确定，请不要继续。</p>
-<label><input type="checkbox" id="external"> 我已确认本机没有其他程序或脚本同步这些收藏。</label>
-<label>输入上方预览的移除条数确认：<input id="count" inputmode="numeric" autocomplete="off" size="6"></label>
-<button id="remove" class="danger" disabled>从当前 Chrome 配置移除已标记条目</button></section>
-<section><h2>撤销本次移除</h2><p>完整移除后，可用相同恢复文件将书签重新建回原文件夹。只适用于本配置最近一次完整操作；若文件夹已变化、另有相同收藏可能已恢复或云状态不明，助手会停止。</p>
-<button id="restore">选择恢复 HTML 并预览…</button>
-<label><input id="restore-external" type="checkbox"> 我已核实没有外部同步，也没有自行恢复这些收藏。</label>
-<label>输入要恢复的条数：<input id="restore-count" inputmode="numeric" autocomplete="off" size="6"></label>
-<button id="restore-apply" disabled>将已核对条目恢复到原文件夹</button></section>
-<p id="status" role="status" aria-live="polite">尚未更改任何原始书签。</p>
-</main><script type="module" src="review.mjs"></script></html>
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BomaklC · 浏览器连接</title>
+<link rel="stylesheet" href="review.css">
+<main>
+  <header><span class="mark" aria-hidden="true"></span>BomaklC <span id="browser"></span></header>
+  <p id="standalone">这是浏览器扩展，不是可直接打开的网页。请在 BomaklC 中选择「迁移与原件清理」，按提示加载扩展。</p>
+  <div id="flow" hidden>
+    <section id="start">
+      <h1>核对要移除的书签</h1>
+      <p>先在 BomaklC 的「迁移与原件清理」点「连接浏览器」。切到导出时的浏览器用户，再点下方按钮。</p>
+      <div class="options">
+        <button id="direct"><strong>连接并核对</strong><span>仅在本机核对，不需要选文件。确认前不会移除书签。</span></button>
+        <button id="restore"><strong>恢复书签</strong><span>用恢复文件撤销上一次完整移除</span></button>
+      </div>
+      <p class="hint">首次连接会请求查看其他扩展，检查是否有其他工具可能同时改动书签。不会停用它们。</p>
+      <details id="developer"><summary>开发者模式 · 手动连接</summary>
+        <p>仅在直连不可用时使用。请先在 App 设置中开启开发者模式，并结束直连。</p>
+        <div class="options">
+          <button id="pair"><strong>用文件连接</strong><span id="pair-hint">选择 App 显示的恢复文件夹</span></button>
+          <button id="capture"><strong>保存书签给 App</strong><span id="capture-hint">仅在 App 无法自动绑定时使用</span></button>
+          <button id="plan"><strong>选择旧版 JSON…</strong><span>仅限旧版标记移除清单</span></button>
+        </div>
+      </details>
+    </section>
+    <section id="connect" hidden>
+      <h1>核对导出副本</h1>
+      <p id="plan-name"></p>
+      <p>选择 BomaklC 最终导出的 HTML，不是 Recovery.html。若 Safari 已删除副本，在仍打开的 App「迁移与原件清理」中点「重建导出 HTML」，再选重建的文件。不必再次导入 Safari。</p>
+      <button id="clean" class="primary">选择导出的副本…</button>
+      <p id="clean-name"></p>
+      <button id="check" class="primary" hidden>允许检查其他扩展并预览</button>
+      <p id="reason" hidden>仅检查是否有其他扩展可能同时改动书签。不会停用扩展。</p>
+    </section>
+    <section id="preview" hidden>
+      <h1 id="scope"></h1>
+      <ul id="items" aria-label="本次涉及的书签" tabindex="0"></ul>
+      <div id="removal">
+        <button id="backup" disabled>另存恢复 HTML…</button>
+        <p id="backup-note"></p>
+        <fieldset id="approval" hidden>
+          <legend>请先检查同步设置</legend>
+          <p>若启用了同步，移除可能影响其他设备。无法确认时请返回。</p>
+          <label><input type="checkbox" id="external"> 已关闭书签同步，包括 Brave Sync 和其他同步工具</label>
+          <label id="transfer" hidden><input type="checkbox" id="imported"> 已在目标浏览器核对导入结果，确认移除已迁移的原件</label>
+          <label>输入上方的移除条数 <input id="count" inputmode="numeric" autocomplete="off" size="6"></label>
+          <button id="remove" class="danger" disabled>授权本批移除</button>
+        </fieldset>
+      </div>
+      <div id="undo" hidden>
+        <label><input id="restore-external" type="checkbox"> 已关闭同步，也没有自行恢复这些书签</label>
+        <label>输入要恢复的条数 <input id="restore-count" inputmode="numeric" autocomplete="off" size="6"></label>
+        <button id="restore-apply" class="primary" disabled>恢复到原文件夹</button>
+      </div>
+    </section>
+    <section id="waiting" hidden>
+      <h1>回到 BomaklC 确认</h1>
+      <p>请保持此页打开。两分钟内未完成确认，授权会自动失效。</p>
+      <button id="cancel-direct" hidden>撤回授权</button>
+      <div id="manual-confirm" hidden>
+        <p>1. 在 App 中点「导入授权」，选择刚下载的 ready.json。核对范围后，在 App 确认移除。</p>
+        <p>2. 回到这里，选择恢复文件夹中新生成的 confirm.json。验证通过后立即移除。</p>
+        <button id="confirm-file" class="danger">选择 confirm.json 并移除…</button>
+        <button id="cancel-confirm">取消本次授权</button>
+      </div>
+    </section>
+    <section id="verify-save" hidden>
+      <h1>核对刚下载的文件</h1>
+      <p id="save-note"></p>
+      <button id="read-back" class="primary">选择刚下载的 HTML…</button>
+      <button id="cancel-save">取消保存</button>
+    </section>
+    <p id="status" role="status" aria-live="polite"></p>
+    <button id="back" hidden>返回</button>
+    <details>
+      <summary>开发者 · 诊断日志</summary>
+      <p>仅保留此页最近 80 条操作。包含时间、步骤、结果和文件大小，不含书签、文件名或路径。刷新后清空。</p>
+      <textarea id="log-view" readonly rows="7" aria-label="当前页面的诊断日志" spellcheck="false"></textarea>
+      <button id="save-log">保存日志…</button>
+      <button id="clear-log">清空日志</button>
+    </details>
+  </div>
+</main>
+<script type="module" src="review.mjs"></script>
+
+</html>

@@ -111,7 +111,6 @@ pub fn text(language: LanguageChoice, english: &str) -> &str {
         "Select confirmed dead" => "选中已确认失效项",
         "Remove selected" => "移除所选",
         "Undo" => "撤销",
-        "Export copy…" => "导出副本…",
         "Import bookmarks or try the sample to begin." => "导入书签或试用示例以开始。",
         "Select all bookmarks" => "全选书签",
         "Select duplicate list" => "全选查重列表",

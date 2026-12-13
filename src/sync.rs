@@ -5444,6 +5444,7 @@ impl SyncEngine {
         exclude_onion: bool,
         cancellation: &cancellation::Cancellation,
         installations: Option<Vec<crate::data_types::models::BrowserInstallation>>,
+        inspect: impl FnOnce(&InventoryReport),
     ) -> Result<(Vec<Bookmark>, InventoryReport)> {
         let snapshots = tempfile::tempdir().context("create isolated profile snapshots")?;
         let (tree, inventory, _) = if let Some(installations) = installations {
@@ -5461,6 +5462,9 @@ impl SyncEngine {
                 cancellation,
             )?
         };
+        // The native review needs occurrence identities from this exact private
+        // snapshot, before the temporary directory goes away. Never reopen a profile.
+        inspect(&inventory);
         Ok((Self::legacy_bookmarks_from_tree(tree, merge), inventory))
     }
 
@@ -5484,6 +5488,7 @@ impl SyncEngine {
                 config.exclude_onion,
                 &cancellation::Cancellation::default(),
                 None,
+                |_| {},
             )?;
             all_bookmarks.extend(bookmarks);
             return Ok(all_bookmarks);
@@ -5563,8 +5568,31 @@ impl SyncEngine {
         output_path: &str,
         report_json_path: Option<&str>,
         config: &ExportConfig,
+        extra_bookmarks: Vec<Bookmark>,
+        external_source_reports: Vec<serde_json::Value>,
+    ) -> Result<usize> {
+        self.export_inspecting_snapshots(
+            browser_names,
+            output_path,
+            report_json_path,
+            config,
+            extra_bookmarks,
+            external_source_reports,
+            |_, _| {},
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn export_inspecting_snapshots(
+        &self,
+        browser_names: Option<&str>,
+        output_path: &str,
+        report_json_path: Option<&str>,
+        config: &ExportConfig,
         mut extra_bookmarks: Vec<Bookmark>,
         external_source_reports: Vec<serde_json::Value>,
+        inspect: impl FnOnce(&InventoryReport, usize) + Send,
     ) -> Result<usize> {
         self.import_cancellation.check()?;
         let merge = config.merge;
@@ -5646,6 +5674,7 @@ impl SyncEngine {
                 config.exclude_onion,
                 &self.import_cancellation,
                 self.import_installations.clone(),
+                |report| inspect(report, Self::count_all_bookmarks(&all_bookmarks)),
             )?;
             inventory_warnings = inventory.warnings.clone();
             for warning in &inventory.warnings {

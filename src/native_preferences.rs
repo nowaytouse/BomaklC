@@ -310,7 +310,7 @@ impl Default for NativePreferences {
             font: FontChoice::default(),
             grouping: GroupChoice::default(),
             developer_mode: false,
-            remove_empty_folders: false,
+            remove_empty_folders: true,
         }
     }
 }

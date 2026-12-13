@@ -1,5 +1,10 @@
 //! Native review model for exported HTML copies. Manual decisions never change health verdicts.
 mod netscape;
+#[cfg(feature = "gpui-ui")]
+pub(crate) mod resume;
+#[cfg(feature = "gpui-ui")]
+pub(crate) use netscape::escaped;
+pub use netscape::{FolderEdits, FolderPreview};
 
 use anyhow::{ensure, Context, Result};
 use chrono::Utc;
@@ -47,10 +52,21 @@ pub enum Decision {
 }
 
 pub struct ReviewDocument {
+    /// Ordered occurrence ranges captured by the importer, never inferred from a user's folder names.
+    #[cfg(feature = "gpui-ui")]
+    pub(crate) origins: Vec<crate::native_sources::Span>,
     pub input_path: PathBuf,
     pub input_hash: String,
     pub items: Vec<ReviewItem>,
     pub coverage: Option<Value>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FolderMode {
+    Original,
+    Prune,
+    Organize,
 }
 
 #[derive(Debug, Serialize)]
@@ -61,11 +77,24 @@ pub struct ReviewAudit {
     pub input_hash: String,
     pub output_path: PathBuf,
     pub output_hash: String,
+    pub review_layout_hash: String,
     pub source_count: usize,
     pub retained_count: usize,
     pub removed_count: usize,
     pub empty_folders_removed: usize,
+    pub folder_mode: FolderMode,
+    pub folder_edits: FolderEdits,
+    pub folders_merged: usize,
+    pub separators_removed: usize,
     pub removed_items: Vec<ReviewItem>,
+}
+
+// Imports timestamp synthetic profile folders. Ignore only those folder-date
+// attributes for review replay, never for authorizing a cleanup request.
+fn review_layout_hash(html: &str) -> Result<String> {
+    let dates = regex::Regex::new(r#"(?m)^<DT><H3 ADD_DATE="[0-9]+">"#)?;
+    let normalized = dates.replace_all(html, "<DT><H3>");
+    Ok(blake3::hash(normalized.as_bytes()).to_hex().to_string())
 }
 
 impl ReviewDocument {
@@ -91,6 +120,8 @@ impl ReviewDocument {
             .transpose()?;
         let summaries = db.map(load_summaries).transpose()?.unwrap_or_default();
         Ok(Self {
+            #[cfg(feature = "gpui-ui")]
+            origins: Vec::new(),
             input_path: input.to_path_buf(),
             input_hash: blake3::hash(&input_bytes).to_hex().to_string(),
             items: collect_items(html, &summaries)?,
@@ -113,6 +144,175 @@ impl ReviewDocument {
         output: &Path,
         confirm: bool,
         remove_empty_folders: bool,
+    ) -> Result<ReviewAudit> {
+        let mode = if remove_empty_folders {
+            FolderMode::Prune
+        } else {
+            FolderMode::Original
+        };
+        self.export_copy_with_layout(decisions, output, confirm, mode)
+    }
+
+    pub fn export_copy_with_layout(
+        &self,
+        decisions: &BTreeMap<usize, Decision>,
+        output: &Path,
+        confirm: bool,
+        mode: FolderMode,
+    ) -> Result<ReviewAudit> {
+        self.export_edited_copy(
+            decisions,
+            output,
+            confirm,
+            mode,
+            &FolderEdits::default(),
+            None,
+        )
+    }
+
+    /// Produce a recovery file only for these source occurrences. The issuing
+    /// browser independently renders its live tree and verifies the bytes.
+    #[cfg(feature = "gpui-ui")]
+    pub(crate) fn recovery_html(&self, ids: &[usize]) -> Result<String> {
+        let bytes = fs::read(&self.input_path)?;
+        ensure!(
+            blake3::hash(&bytes).to_hex().as_str() == self.input_hash,
+            "Source changed"
+        );
+        let document = Html::parse_document(std::str::from_utf8(&bytes)?);
+        let anchors = selector("a[href]")?;
+        let mut selected = ids.iter().copied().peekable();
+        let omitted = document
+            .select(&anchors)
+            .enumerate()
+            .filter_map(|(i, anchor)| selected.next_if_eq(&i).is_none().then_some(anchor))
+            .collect::<Vec<_>>();
+        ensure!(
+            !ids.is_empty() && selected.next().is_none(),
+            "Invalid recovery selection"
+        );
+        let records = netscape::records(
+            &document,
+            &omitted,
+            FolderMode::Prune,
+            &FolderEdits::default(),
+            None,
+        )?;
+        // The writer escapes double quotes in text and attribute values.
+        let body = records
+            .html
+            .replace(" DATA-BOMAKLC-REF=\"", " DATA-BOMAKLC-RESTORE=\"");
+        let html = format!("{}{body}</DL><p>\n", crate::sync::exporter::NETSCAPE_HEADER);
+        let parsed = Html::parse_document(&html);
+        ensure!(
+            parsed
+                .select(&selector("a[href][data-bomaklc-restore]")?)
+                .count()
+                == ids.len(),
+            "Incomplete recovery HTML"
+        );
+        Ok(html)
+    }
+
+    pub fn preview_layout(
+        path: &Path,
+        input_hash: &str,
+        decisions: &BTreeMap<usize, Decision>,
+        mode: FolderMode,
+        edits: &FolderEdits,
+    ) -> Result<FolderPreview> {
+        let bytes = fs::read(path)?;
+        ensure!(
+            blake3::hash(&bytes).to_hex().as_str() == input_hash,
+            "Review input changed"
+        );
+        let document = Html::parse_document(std::str::from_utf8(&bytes)?);
+        let omitted = document
+            .select(&selector("a[href]")?)
+            .enumerate()
+            .filter_map(|(i, el)| (decisions.get(&i) == Some(&Decision::Remove)).then_some(el))
+            .collect::<Vec<_>>();
+        let mut preview = FolderPreview::default();
+        netscape::records(&document, &omitted, mode, edits, Some(&mut preview))?;
+        Ok(preview)
+    }
+
+    #[cfg(feature = "gpui-ui")]
+    pub(crate) fn verify_export(
+        &self,
+        audit: &ReviewAudit,
+        excluded: &std::collections::HashSet<usize>,
+    ) -> Result<Vec<u8>> {
+        let bytes = self.replay_export(audit, excluded)?;
+        let meta = audit.output_path.symlink_metadata()?;
+        ensure!(
+            meta.is_file()
+                && meta.len() == bytes.len() as u64
+                && fs::read(&audit.output_path)? == bytes,
+            "Export changed; export again"
+        );
+        Ok(bytes)
+    }
+
+    #[cfg(feature = "gpui-ui")]
+    pub(crate) fn replay_export(
+        &self,
+        audit: &ReviewAudit,
+        excluded: &std::collections::HashSet<usize>,
+    ) -> Result<Vec<u8>> {
+        ensure!(
+            audit.input_hash == self.input_hash && audit.input_path == self.input_path,
+            "Different review"
+        );
+        let input = fs::read(&self.input_path)?;
+        ensure!(
+            blake3::hash(&input).to_hex().as_str() == self.input_hash,
+            "Source changed"
+        );
+        let html = Html::parse_document(std::str::from_utf8(&input)?);
+        let omitted = html
+            .select(&selector("a[href]")?)
+            .enumerate()
+            .filter_map(|(i, a)| excluded.contains(&i).then_some(a))
+            .collect::<Vec<_>>();
+        let records = netscape::records(
+            &html,
+            &omitted,
+            audit.folder_mode,
+            &audit.folder_edits,
+            None,
+        )?;
+        let bytes = format!(
+            "{}{}</DL><p>\n",
+            crate::sync::exporter::NETSCAPE_HEADER,
+            records.html
+        )
+        .into_bytes();
+        ensure!(bytes.len() <= 256 * 1024 * 1024, "Oversized export");
+        if blake3::hash(&bytes).to_hex().as_str() == audit.output_hash {
+            return Ok(bytes);
+        }
+        // A matched earlier export may have different synthetic folder dates.
+        // Pin its actual bytes as well as both independently rendered layouts.
+        // Never synthesize a replacement when only the normalized layout matches.
+        let stored = resume::read(&audit.output_path)?;
+        ensure!(
+            blake3::hash(&stored).to_hex().as_str() == audit.output_hash
+                && review_layout_hash(std::str::from_utf8(&stored)?)? == audit.review_layout_hash
+                && review_layout_hash(std::str::from_utf8(&bytes)?)? == audit.review_layout_hash,
+            "Export changed; export again"
+        );
+        Ok(stored)
+    }
+
+    pub fn export_edited_copy(
+        &self,
+        decisions: &BTreeMap<usize, Decision>,
+        output: &Path,
+        confirm: bool,
+        mode: FolderMode,
+        edits: &FolderEdits,
+        preview_digest: Option<&str>,
     ) -> Result<ReviewAudit> {
         ensure!(
             confirm,
@@ -146,10 +346,7 @@ impl ReviewDocument {
         let document = Html::parse_document(source);
         let anchors = selector("a[href]")?;
         let headings = selector("h3")?;
-        let before_headings = document
-            .select(&headings)
-            .map(|h| h.html())
-            .collect::<Vec<_>>();
+        let before_headings = document.select(&headings).count();
         let before = snapshot(&document, &anchors);
         ensure!(
             before.len() == self.items.len(),
@@ -170,27 +367,36 @@ impl ReviewDocument {
                 retained.push(before[id].clone());
             }
         }
-        let (records, empty_folders_removed) =
-            netscape::records(&document, &omitted, remove_empty_folders)?;
+        let records = netscape::records(&document, &omitted, mode, edits, None)?;
+        if let Some(expected) = preview_digest {
+            ensure!(
+                blake3::hash(records.html.as_bytes()).to_hex().as_str() == expected,
+                "The export preview has changed; preview again"
+            );
+        }
         let output_html = format!(
-            "{}{records}</DL><p>\n",
-            crate::sync::exporter::NETSCAPE_HEADER
+            "{}{}</DL><p>\n",
+            crate::sync::exporter::NETSCAPE_HEADER,
+            records.html
         );
         let verified = Html::parse_document(&output_html);
+        let mut actual = snapshot(&verified, &anchors);
+        if mode == FolderMode::Organize {
+            // Compare complete occurrences, not URL sets: metadata, path and multiplicity matter.
+            retained.sort_unstable();
+            actual.sort_unstable();
+        }
         ensure!(
-            snapshot(&verified, &anchors) == retained,
+            actual == retained,
             "retained bookmark URL or metadata changed"
         );
         let after_headings = verified
             .select(&headings)
             .map(|h| h.html())
             .collect::<Vec<_>>();
-        let mut original = before_headings.iter();
         ensure!(
-            after_headings.len() + empty_folders_removed == before_headings.len()
-                && after_headings
-                    .iter()
-                    .all(|heading| original.any(|h| h == heading)),
+            after_headings.len() + records.pruned + records.merged == before_headings
+                && after_headings == records.headings,
             "folder metadata changed"
         );
         let audit = ReviewAudit {
@@ -200,7 +406,12 @@ impl ReviewDocument {
             input_hash: self.input_hash.clone(),
             output_path: output.to_path_buf(),
             output_hash: blake3::hash(output_html.as_bytes()).to_hex().to_string(),
-            empty_folders_removed,
+            review_layout_hash: review_layout_hash(&output_html)?,
+            empty_folders_removed: records.pruned,
+            folder_mode: mode,
+            folder_edits: edits.clone(),
+            folders_merged: records.merged,
+            separators_removed: records.separators_removed,
             source_count: self.items.len(),
             retained_count: retained.len(),
             removed_count: removed_items.len(),
@@ -232,7 +443,14 @@ impl ReviewDocument {
 /// Safe, ordered records for assembling an in-memory/local workspace from several exports.
 #[cfg(feature = "gpui-ui")]
 pub(crate) fn netscape_bookmark_fragment(doc: &Html) -> Result<String> {
-    Ok(netscape::records(doc, &[], false)?.0)
+    Ok(netscape::records(
+        doc,
+        &[],
+        FolderMode::Original,
+        &FolderEdits::default(),
+        None,
+    )?
+    .html)
 }
 
 pub fn audit_path_for(output: &Path) -> PathBuf {
@@ -674,6 +892,108 @@ mod tests {
             .unwrap()
             .items
             .is_empty());
+    }
+
+    #[test]
+    fn preview_exceptions_match_written_tree_and_stale_preview_cannot_publish() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let input = dir.path().join("in.html");
+        let output = dir.path().join("out.html");
+        fs::write(
+            &input,
+            r#"<DL><DT><H3>Parent</H3><DL><DT><H3>Empty</H3><DL></DL></DL>
+        <DT><H3>Same</H3><DL><DT><A HREF="https://a.test">A</A></DL>
+        <DT><H3>Same</H3><DL><DT><A HREF="https://b.test">B</A></DL></DL>"#,
+        )?;
+        let doc = ReviewDocument::load(&input, None, None)?;
+        let mode = FolderMode::Organize;
+        let decisions = BTreeMap::new();
+        let preview = |edits: &FolderEdits| {
+            ReviewDocument::preview_layout(&input, &doc.input_hash, &decisions, mode, edits)
+        };
+        let mut edits = FolderEdits::default();
+        let before = preview(&edits)?;
+        assert_eq!((before.pruned, before.merged), (2, 1));
+        for c in before.changes {
+            if c.merge_into.is_some() {
+                edits.keep_separate.insert(c.id);
+            }
+            if c.path.ends_with("Empty") {
+                edits.keep_empty.insert(c.id);
+            }
+        }
+        let after = preview(&edits)?;
+        assert_eq!((after.pruned, after.merged), (0, 0));
+        assert!(after.changes.iter().all(|c| c.exempt));
+        assert_eq!(
+            after
+                .rows
+                .iter()
+                .map(|r| (r.depth, r.title.as_str()))
+                .collect::<Vec<_>>(),
+            [
+                (0, "Parent"),
+                (1, "Empty"),
+                (0, "Same"),
+                (1, "A"),
+                (0, "Same"),
+                (1, "B")
+            ]
+        );
+        assert!(doc
+            .export_edited_copy(
+                &decisions,
+                &output,
+                true,
+                mode,
+                &edits,
+                Some(&before.digest)
+            )
+            .is_err());
+        assert!(!output.exists());
+        doc.export_edited_copy(&decisions, &output, true, mode, &edits, Some(&after.digest))?;
+        let html = fs::read_to_string(output)?;
+        assert_eq!(html.matches("<H3>Same").count(), 2);
+        assert!(html.contains("<H3>Empty"));
+        Ok(())
+    }
+
+    #[test]
+    fn organized_copy_prunes_dead_branches_and_combines_matching_folders() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let input = dir.path().join("in.html");
+        let output = dir.path().join("out.html");
+        let original = r#"<DL>
+<DT><A HREF="https://root.test">Root</A>
+<DT><H3>Gone</H3><DL><DT><H3>Nested</H3><DL><HR><DT><A HREF="https://gone.test">Gone</A></DL></DL>
+<DT><H3>Work</H3><DL><DT><A HREF="https://same.test">First</A><DD>First note</DL>
+<DT><H3>Work</H3><DL><DT><A HREF="https://same.test" TAGS="second">Second</A><DD>Second note</DL>
+</DL>"#;
+        fs::write(&input, original)?;
+        let doc = ReviewDocument::load(&input, None, None)?;
+        let decisions = BTreeMap::from([(1, Decision::Remove)]);
+        let audit = doc.export_copy_with_layout(&decisions, &output, true, FolderMode::Organize)?;
+        assert_eq!(audit.empty_folders_removed, 2);
+        assert_eq!((audit.folders_merged, audit.separators_removed), (1, 1));
+        let html = fs::read_to_string(&output)?;
+        assert_eq!(html.matches("<DT><H3").count(), 1);
+        assert!(!html.contains("<HR"));
+        assert!(html.contains("First note") && html.contains("Second note"));
+        assert!(html.contains("TAGS=\"second\""));
+        let saved = ReviewDocument::load(&output, None, None)?;
+        assert_eq!(
+            saved
+                .items
+                .iter()
+                .map(|i| i.title.as_str())
+                .collect::<Vec<_>>(),
+            ["First", "Second", "Root"]
+        );
+        assert_eq!(saved.items[0].path, ["Work"]);
+        assert_eq!(saved.items[1].path, ["Work"]);
+        assert!(saved.items[2].path.is_empty());
+        assert_eq!(fs::read_to_string(input)?, original);
+        Ok(())
     }
 
     #[test]

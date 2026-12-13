@@ -64,7 +64,7 @@ impl super::Workspace {
             }).await;
             let _ = this.update(cx,|this,cx|{
                 this.busy=false;
-                let Some(rows)=this.browser_picker.as_mut() else {return};
+                let Some(rows)=this.browser_picker.as_mut() else {cx.notify();return};
                 match result {
                     Ok((extra,issues,names))=>{
                         this.browser_picker_issues.extend(issues);

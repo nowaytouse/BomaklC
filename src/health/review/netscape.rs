@@ -1,13 +1,15 @@
 //! Write the browser interchange dialect, not an HTML5 serialization of its repaired DOM.
-use super::{folder_headings, preceding_record, selector};
+mod layout;
+use super::{folder_headings, preceding_record, selector, FolderMode};
 use anyhow::{ensure, Result};
+pub use layout::{FolderEdits, FolderPreview};
 use scraper::{ElementRef, Html};
 use std::{
     collections::{HashMap, HashSet},
     fmt::Write,
 };
 
-fn escaped(s: &str) -> String {
+pub(crate) fn escaped(s: &str) -> String {
     s.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
@@ -56,11 +58,21 @@ fn description_text(entry: ElementRef<'_>) -> Result<String> {
     Ok(parts.concat().trim().to_owned())
 }
 
+pub(super) struct Records {
+    pub html: String,
+    pub headings: Vec<String>,
+    pub pruned: usize,
+    pub merged: usize,
+    pub separators_removed: usize,
+}
+
 pub(super) fn records(
     document: &Html,
     omitted: &[ElementRef<'_>],
-    remove_empty: bool,
-) -> Result<(String, usize)> {
+    mode: FolderMode,
+    edits: &FolderEdits,
+    preview: Option<&mut FolderPreview>,
+) -> Result<Records> {
     let omitted = omitted.iter().map(|el| el.id()).collect::<HashSet<_>>();
     let mut descriptions = HashMap::new();
     for dd in document.select(&selector("dd")?) {
@@ -76,57 +88,45 @@ pub(super) fn records(
         );
     }
     let entries = selector("h3, a[href], hr")?;
-    let mut occupied = HashSet::new();
-    if remove_empty {
-        for el in document.select(&entries) {
-            if omitted.contains(&el.id()) {
-                continue;
-            }
-            if el.value().name() == "h3" && !descriptions.contains_key(&el.id()) {
-                continue;
-            }
-            occupied.insert(el.id());
-            occupied.extend(folder_headings(el).iter().map(|h| h.id()));
-        }
-    }
-    let mut stack: Vec<ElementRef<'_>> = Vec::new();
+    let layout = layout::Layout::build(
+        document
+            .select(&entries)
+            .filter(|el| !omitted.contains(&el.id()))
+            .map(|el| (el, descriptions.remove(&el.id()))),
+        mode,
+        edits,
+    )?;
     let mut out = String::new();
-    let mut pruned = 0;
-    for el in document.select(&entries) {
-        if omitted.contains(&el.id()) {
-            continue;
-        }
-        let name = el.value().name();
-        if name == "h3" && remove_empty && !occupied.contains(&el.id()) {
-            pruned += 1;
-            continue;
-        }
-        let parents = folder_headings(el);
-        // Folders with identical names remain distinct because IDs refer to DOM occurrences.
-        let common = stack
-            .iter()
-            .zip(&parents)
-            .take_while(|(x, y)| x.id() == y.id())
-            .count();
-        ensure!(
-            common == parents.len(),
-            "bookmark hierarchy could not be represented without moving an entry"
-        );
-        for _ in stack.drain(common..) {
+    let mut headings = Vec::new();
+    let mut pending = layout
+        .roots
+        .iter()
+        .rev()
+        .copied()
+        .map(Some)
+        .collect::<Vec<_>>();
+    while let Some(next) = pending.pop() {
+        let Some(index) = next else {
             out.push_str("</DL><p>\n");
-        }
+            continue;
+        };
+        let entry = &layout.entries[index];
+        let el = entry.element;
+        let name = el.value().name();
         match name {
             "a" | "h3" => {
                 let tag = if name == "a" { "A" } else { "H3" };
                 write!(out, "<DT><{tag}")?;
                 attributes(&mut out, el)?;
                 writeln!(out, ">{}</{tag}>", escaped(&el.text().collect::<String>()))?;
-                if let Some(text) = descriptions.get(&el.id()) {
+                if let Some(text) = &entry.note {
                     writeln!(out, "<DD>{}", escaped(text))?;
                 }
                 if name == "h3" {
                     out.push_str("<DL><p>\n");
-                    stack.push(el);
+                    headings.push(el.html());
+                    pending.push(None);
+                    pending.extend(entry.children.iter().rev().copied().map(Some));
                 }
             }
             "hr" => {
@@ -137,8 +137,15 @@ pub(super) fn records(
             _ => unreachable!(),
         }
     }
-    for _ in stack {
-        out.push_str("</DL><p>\n");
+    if let Some(preview) = preview {
+        layout.preview(preview);
+        preview.digest = blake3::hash(out.as_bytes()).to_hex().to_string();
     }
-    Ok((out, pruned))
+    Ok(Records {
+        html: out,
+        headings,
+        pruned: layout.pruned,
+        merged: layout.merged,
+        separators_removed: layout.separators_removed,
+    })
 }
