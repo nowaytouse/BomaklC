@@ -121,6 +121,7 @@ struct CheckStatusWriter {
 
 struct CheckProgress {
     status: &'static str,
+    failure: Option<&'static str>,
     phase: &'static str,
     completed: usize,
     total: Option<usize>,
@@ -142,6 +143,7 @@ impl CheckStatusGuard {
                 started_at: chrono::Utc::now().to_rfc3339(),
                 progress: std::sync::Arc::new(std::sync::Mutex::new(CheckProgress {
                     status: "running",
+                    failure: None,
                     phase: "preparing",
                     completed: 0,
                     total: None,
@@ -196,6 +198,14 @@ impl CheckStatusGuard {
         }
     }
 
+    fn failure(&self, kind: &'static str) {
+        self.writer
+            .progress
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .failure = Some(kind);
+    }
+
     fn finish(&mut self) {
         self.finished = true;
         self.writer.write("completed");
@@ -224,6 +234,7 @@ impl CheckStatusWriter {
             "schema_version": 2,
             "pid": std::process::id(),
             "status": progress.status,
+            "failure": progress.failure,
             "scope": self.scope,
             "input": self.input,
             "started_at": self.started_at,
@@ -1738,18 +1749,26 @@ async fn run_cli(cli: Cli) -> Result<()> {
                 Vec::new();
             let mut target_inputs = Vec::new();
             let mut file_bookmarks: Option<Vec<browsers::Bookmark>> = None;
+            let health_check = scope == ProbeScope::Content || history_db.is_some() || slow;
 
             if let Some(ref input_file) = file {
                 // 从文件读取
                 let expanded = expand_path(input_file);
                 info!("📖 从文件读取: {}", expanded);
-                let bookmarks = sync::import_bookmarks_from_html(&expanded)
+                if health_check {
+                    target_inputs = browser_bookmark_sync::health::review::check_file_targets(
+                        std::path::Path::new(&expanded),
+                    )
+                    .inspect_err(|_| status_guard.failure("bookmark_input"))
                     .with_context(|| format!("读取收藏夹文件失败: {expanded}"))?;
-                let urls = collect_urls_from_bookmarks(&bookmarks);
-                let bookmark_count: usize = bookmarks.iter().map(count_tree).sum();
-                info!("   {} 个书签, {} 个URL", bookmark_count, urls.len());
-                target_inputs.extend(collect_bookmark_target_inputs(&bookmarks, "file"));
-                file_bookmarks = Some(bookmarks);
+                    info!("   {} 条书签（含重复）", target_inputs.len());
+                } else {
+                    // Legacy export paths require the original tree, not just links.
+                    let bookmarks = sync::import_bookmarks_from_html(&expanded)
+                        .with_context(|| format!("读取收藏夹文件失败: {expanded}"))?;
+                    target_inputs.extend(collect_bookmark_target_inputs(&bookmarks, "file"));
+                    file_bookmarks = Some(bookmarks);
+                }
             } else {
                 // 从浏览器读取
                 let _engine = SyncEngine::new()?;
@@ -1838,14 +1857,15 @@ async fn run_cli(cli: Cli) -> Result<()> {
                 }
             }
 
-            if target_inputs.is_empty() {
+            if target_inputs.is_empty() && !from_file {
                 info!("没有找到收藏夹URL");
                 status_guard.finish();
                 return Ok(());
             }
 
             let trusted_list = load_trusted_site_skip_list(trusted_site_skip_list.as_deref())?;
-            let dns_policy_config = load_dns_policy(dns_policy.as_deref())?;
+            let dns_policy_config = load_dns_policy(dns_policy.as_deref())
+                .inspect_err(|_| status_guard.failure("dns_policy"))?;
             let mut plan = build_probe_plan(&target_inputs, scope);
             let mut site_preflight_engine = None;
             let site_preflight_plan = if scope == ProbeScope::Content {
@@ -1919,7 +1939,7 @@ async fn run_cli(cli: Cli) -> Result<()> {
             }
 
             // ── 新引擎路径: 提供 --history-db 或 --slow 时走 HealthEngine ──────────
-            if scope == ProbeScope::Content || history_db.is_some() || slow {
+            if health_check {
                 // Deterministic interleaving prevents thousands of URLs from one host from
                 // monopolizing the scheduler window while preserving the selected URL set.
                 let mut targets = planned_targets.clone();

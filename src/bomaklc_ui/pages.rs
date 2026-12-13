@@ -134,57 +134,12 @@ impl Workspace {
         self.drag = None;
         if target == Page::Home {
             if self.is_sample {
-                self.leave_review();
+                self.leave_review(cx);
             }
             self.message.clear();
-            self.read_scan_label();
         }
         window.focus(&self.focus, cx);
         cx.notify();
-    }
-
-    pub(super) fn read_scan_label(&mut self) {
-        let Some(scan) = &self.scan else { return };
-        let l = self.prefs.language;
-        let observed = scan.status();
-        self.scan_fraction = observed.as_ref().ok().and_then(|s| {
-            let (done, total) = (s.completed?, s.total?);
-            if total == 0 || done > total {
-                None
-            } else {
-                Some(done as f32 / total as f32)
-            }
-        });
-        self.scan_finished = observed.as_ref().is_ok_and(|s| s.exit_code.is_some());
-        self.scan_label = match observed {
-            Ok(s) => {
-                let phase = match s.phase.as_str() {
-                    "site" => copy::tr(l, "站点", "Sites"),
-                    "content" => copy::tr(l, "页面", "Pages"),
-                    _ => copy::tr(l, "准备", "Preparing"),
-                };
-                let status = match (s.exit_code, s.state.as_str()) {
-                    (Some(0), "completed") => {
-                        copy::tr(l, "已退出，需核对结果", "Finished · verify results")
-                    }
-                    (Some(_), _) | (_, "failed" | "aborted") => {
-                        copy::tr(l, "未正常完成", "Incomplete")
-                    }
-                    (_, "running") => copy::tr(l, "运行中", "Running"),
-                    _ => copy::tr(l, "等待进程回执", "Awaiting process receipt"),
-                };
-                match (s.completed, s.total) {
-                    (Some(n), Some(total)) => format!("{status}  ·  {phase}  {n} / {total}"),
-                    _ => status.into(),
-                }
-            }
-            Err(_) => copy::tr(
-                l,
-                "暂时无法读取状态；未重启检测",
-                "Status unavailable; check was not restarted",
-            )
-            .into(),
-        };
     }
 
     pub(super) fn feedback(&self, p: Palette) -> Div {
@@ -363,8 +318,8 @@ impl Workspace {
                 "Recover decisions and folders from an export",
             ),
             "previous" => t(
-                "只看链接健康状态，不重新检测",
-                "View link health without running a new check",
+                "查看最近结果，或重试未完成的检测",
+                "See recent results or retry an unfinished check",
             ),
             "manual" => t(
                 "按浏览器和用户批量打勾，自动记住进度",
@@ -391,7 +346,7 @@ impl Workspace {
             .as_ref()
             .filter(|_| !self.is_sample)
             .map(|d| d.items.len());
-        let can_import = self.scan.is_none() || self.scan_finished;
+        let can_import = !self.health.active();
         let section = |title: &'static str, first: Stateful<Div>, second: Stateful<Div>| {
             div()
                 .flex()
@@ -506,7 +461,7 @@ impl Workspace {
                 };
                 let kept = n.saturating_sub(self.marked_removals);
                 let status = if self.scan.is_some() {
-                    self.scan_label.clone()
+                    self.health.label(l)
                 } else if l.prefers_chinese() {
                     format!("预计保留 {kept} 条 · 排除 {} 条", self.marked_removals)
                 } else {
@@ -547,7 +502,7 @@ impl Workspace {
                                 .text_color(rgb(p.muted))
                                 .child(status),
                         )
-                        .when_some(self.scan_fraction, |v, f| {
+                        .when_some(self.health.fraction(), |v, f| {
                             v.child(
                                 div()
                                     .w_full()
@@ -571,7 +526,7 @@ impl Workspace {
                                 .gap_2()
                                 .child(button("review", t("继续审阅", "Continue review")))
                                 .child(button("export", t("预览与导出", "Preview & export")))
-                                .when(self.scan.is_some(), |v| {
+                                .when(self.health.needs_refresh(), |v| {
                                     v.child(button("refresh", t("更新检测状态", "Update status")))
                                 }),
                         ),
@@ -587,14 +542,16 @@ impl Workspace {
                         .flex_col()
                         .gap_2()
                         .child(t("独立检测", "Background check"))
-                        .child(div().text_sm().child(self.scan_label.clone()))
+                        .child(div().text_sm().child(self.health.label(l)))
                         .child(
                             div()
                                 .flex()
                                 .gap_2()
                                 .flex_wrap()
                                 .child(button("open-check", t("查看检测", "Open check")))
-                                .child(button("refresh", t("更新检测状态", "Update status"))),
+                                .when(self.health.needs_refresh(), |v| {
+                                    v.child(button("refresh", t("更新检测状态", "Update status")))
+                                }),
                         ),
                 )
             })

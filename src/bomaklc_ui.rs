@@ -15,6 +15,7 @@ use manual_files::{ImportMode, Pick};
 use navigation::{Navigation, Page};
 use pages::Palette;
 mod browser_marks;
+mod checks;
 mod cleanup;
 mod copy;
 mod diagnostics;
@@ -23,6 +24,7 @@ mod duplicates;
 mod export;
 mod folder_chooser;
 mod folder_inputs;
+mod health_check;
 mod history;
 mod installed_sources;
 mod list_selection;
@@ -98,9 +100,10 @@ struct Workspace {
     cleanup_request: Option<crate::source_cleanup::Request>,
     cleanup_watch: Option<gpui::Task<()>>,
     cleanup_state: cleanup::Stage,
-    scan_label: String,
-    scan_fraction: Option<f32>,
-    scan_finished: bool,
+    health: health_check::Display,
+    recent_checks: Vec<native_scan::SavedCheck>,
+    pending_check: Option<PathBuf>,
+    scan_watch: Option<gpui::Task<()>>,
     preferences_writable: bool,
     scroll: gpui::UniformListScrollHandle,
     controls: BTreeMap<&'static str, gpui::FocusHandle>,
@@ -198,9 +201,10 @@ impl Workspace {
             cleanup_request: None,
             cleanup_watch: None,
             cleanup_state: cleanup::Stage::Waiting,
-            scan_label: String::new(),
-            scan_fraction: None,
-            scan_finished: false,
+            health: Default::default(),
+            recent_checks: Vec::new(),
+            pending_check: None,
+            scan_watch: None,
             preferences_writable,
             scroll: gpui::UniformListScrollHandle::new(),
             controls: [
@@ -282,6 +286,7 @@ impl Workspace {
                 "cancel",
                 "sample",
                 "previous",
+                "choose-check",
                 "settings",
                 "theme",
                 "language",
@@ -302,6 +307,7 @@ impl Workspace {
                 "refresh",
                 "keep",
                 "select-dead",
+                "next-uncertain",
                 "remove",
                 "undo",
                 "export",
@@ -352,9 +358,11 @@ impl Workspace {
             match scan.status() {
                 Ok(status) if status.exit_code.is_some() => {}
                 _ => {
-                    self.message =
-                        "Check still running; refresh its status before replacing this review."
-                            .into();
+                    self.message = copy::tr(
+                        self.prefs.language,
+                        "检测还未结束，暂时不能更换书签。可以继续审阅。",
+                        "Wait for the check to finish before replacing bookmarks. You can keep reviewing.",
+                    ).into();
                     cx.notify();
                     return false;
                 }
@@ -409,13 +417,13 @@ impl Workspace {
             .cleanup_request
             .as_ref()
             .is_some_and(|r| r.link.is_some() || r.sent);
-        let unfinished = self.scan.is_some() && !self.scan_finished;
+        let unfinished = self.scan.is_some() && self.health.active();
         if self.decisions == self.last_exported
             && !self.restored_layout
             && !connecting
             && !unfinished
         {
-            self.leave_review();
+            self.leave_review(cx);
             window.focus(&self.focus, cx);
             cx.notify();
             return;
@@ -446,7 +454,7 @@ impl Workspace {
             let _ = this.update_in(cx, |this, window, cx| {
                 this.prompting = false;
                 if close && this.nav.current == Page::Home && !this.busy {
-                    this.leave_review();
+                    this.leave_review(cx);
                     window.focus(&this.focus, cx);
                 }
                 cx.notify();
@@ -455,7 +463,7 @@ impl Workspace {
         .detach();
     }
 
-    fn leave_review(&mut self) {
+    fn leave_review(&mut self, cx: &mut Context<'_, Self>) {
         // The independent worker has its own copy. Keep its status handle so
         // closing a review cannot accidentally allow a second concurrent scan.
         let running = self
@@ -464,7 +472,7 @@ impl Workspace {
             .filter(|s| !s.status().is_ok_and(|status| status.exit_code.is_some()));
         self.clear_review();
         self.scan = running;
-        self.read_scan_label();
+        self.watch_scan(cx);
     }
 
     fn request_replace(
@@ -530,7 +538,13 @@ impl Workspace {
         match id {
             "picker-new" => self.import_sources(ImportMode::New, cx),
             "sample" => self.sample(window, cx),
-            "previous" => self.open_previous(cx),
+            "previous" => {
+                if let Some(directory) = self.pending_check.take() {
+                    self.load_previous(directory, cx);
+                } else {
+                    self.open_previous(cx);
+                }
+            }
             _ => {}
         }
     }
@@ -571,6 +585,7 @@ impl Workspace {
         };
         self.nav.go(Page::Review);
         self.bound_input = crate::source_cleanup::is_bound_input(&doc.input_path);
+        self.health.summarize(&doc);
         self.doc = Some(doc);
         self.directory = directory;
         self.source_profiles = native_sources::imported_profiles(&sources);
@@ -601,9 +616,8 @@ impl Workspace {
         self.last_batch = None;
         self.cleanup_request = None;
         self.imported_html.clear();
-        self.scan_label.clear();
-        self.scan_fraction = None;
-        self.scan_finished = false;
+        self.health = Default::default();
+        self.scan_watch = None;
         self.source_profiles.clear();
         self.source_details.clear();
         self.show_source_details = false;
@@ -762,7 +776,8 @@ impl Workspace {
         let coverage = doc.coverage.clone();
         let network = self.prefs.network;
         self.busy = true;
-        self.message = "Starting check…".into();
+        self.message.clear();
+        self.health.phase = health_check::Phase::Starting;
         cx.notify();
         cx.spawn(async move |this, cx| {
             let result = cx
@@ -776,14 +791,12 @@ impl Workspace {
                     Ok(handle) => {
                         this.diagnostics.record("scan.started");
                         this.scan = Some(handle);
-                        this.scan_finished = false;
-                        this.scan_label =
-                            copy::tr(this.prefs.language, "检测已启动", "Check started").into();
-                        this.message = "Check started. Use Refresh check to see progress.".into();
+                        this.watch_scan(cx);
                     }
                     Err(error) => {
                         this.diagnostics.record("scan.start_failed");
-                        this.message = format!("Check failed: {error:#}");
+                        this.health.phase =
+                            health_check::Phase::LaunchFailed(health_check::launch_hint(&error));
                     }
                 }
                 cx.notify();
@@ -827,130 +840,6 @@ impl Workspace {
             });
         })
         .detach();
-    }
-
-    fn load_previous(&mut self, directory: PathBuf, cx: &mut Context<'_, Self>) {
-        let handle = ScanHandle { directory };
-        let result = (|| -> anyhow::Result<_> {
-            anyhow::ensure!(
-                handle.input().is_file(),
-                "{}",
-                copy::tr(
-                    self.prefs.language,
-                    "请选择含 input.html 的检测文件夹，不是里面的 health 子文件夹。",
-                    "Choose the check folder containing input.html, not its health subfolder."
-                )
-            );
-            let status = handle.status()?;
-            let completed = status.exit_code == Some(0) && status.state == "completed";
-            if completed {
-                handle.verify_complete()?;
-            }
-            let report = handle.report();
-            let db = handle.db();
-            let doc = ReviewDocument::load(
-                &handle.input(),
-                (completed && db.is_file()).then_some(db.as_path()),
-                report.is_file().then_some(report.as_path()),
-            )?;
-            Ok(doc)
-        })();
-        match result {
-            Ok(doc) => {
-                let sources = doc
-                    .coverage
-                    .as_ref()
-                    .map(native_sources::rows_from_report)
-                    .unwrap_or_default();
-                self.accept(doc, None, sources);
-                self.scan = Some(handle);
-                self.message = "Previous check opened. Refresh to see its status.".into();
-            }
-            Err(error) => self.message = format!("Could not open previous check: {error:#}"),
-        }
-        cx.notify();
-    }
-
-    fn refresh(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) {
-        let Some(handle) = self.scan.clone() else {
-            return;
-        };
-        let observed = handle.status();
-        self.scan_finished = observed.as_ref().is_ok_and(|s| s.exit_code.is_some());
-        match observed {
-            Ok(status) if status.state == "completed" && status.exit_code == Some(0) => {
-                match handle.verify_complete().and_then(|()| {
-                    let original = self
-                        .doc
-                        .as_ref()
-                        .ok_or_else(|| anyhow::anyhow!("Original review is no longer open"))?;
-                    let db = handle.db();
-                    let mut updated = ReviewDocument::load(
-                        &original.input_path,
-                        db.is_file().then_some(db.as_path()),
-                        None,
-                    )?;
-                    anyhow::ensure!(
-                        updated.input_hash == original.input_hash
-                            && updated.items.len() == original.items.len()
-                            && updated
-                                .items
-                                .iter()
-                                .zip(&original.items)
-                                .all(|(a, b)| a.id == b.id && a.url == b.url),
-                        "Review input changed during checking"
-                    );
-                    updated.coverage = original.coverage.clone();
-                    updated.origins.clone_from(&original.origins);
-                    Ok(updated)
-                }) {
-                    Ok(doc) => {
-                        self.doc = Some(doc);
-                        self.diagnostics.record("scan.verified");
-                        self.message = "Check complete and verified".into();
-                    }
-                    Err(error) => {
-                        self.diagnostics.record("scan.verification_failed");
-                        self.message = format!("Check could not be verified: {error:#}");
-                    }
-                }
-            }
-            Ok(status) if status.state == "failed" => {
-                self.diagnostics.record("scan.failed");
-                self.message = format!(
-                    "{}: {}",
-                    copy::tr(self.prefs.language, "检测失败", "Check failed"),
-                    status.error.unwrap_or_else(|| format!(
-                        "{} {} · {}: {}",
-                        copy::tr(self.prefs.language, "阶段", "Phase"),
-                        status.phase,
-                        copy::tr(self.prefs.language, "退出码", "Exit code"),
-                        status
-                            .exit_code
-                            .map_or_else(|| "—".into(), |v| v.to_string())
-                    ))
-                );
-            }
-            Ok(status) if status.state == "completed" => {
-                self.message = copy::tr(
-                    self.prefs.language,
-                    "已完成检测，正在等待后台进程写入最终结果。",
-                    "Checks finished; waiting for the final process receipt.",
-                )
-                .into();
-            }
-            Ok(status) => {
-                self.message = copy::progress(
-                    self.prefs.language,
-                    &status.state,
-                    &status.phase,
-                    status.completed.unwrap_or(0),
-                    status.total,
-                )
-            }
-            Err(error) => self.message = format!("Check status failed: {error:#}"),
-        }
-        cx.notify();
     }
 
     fn begin_drag(&mut self, column: Option<usize>, row: usize, select: bool) {
@@ -1489,7 +1378,11 @@ impl Workspace {
                     self.load_previous(scan.directory.clone(), cx);
                 }
             }
-            "previous" => self.request_replace("previous", window, cx),
+            "previous" if self.can_replace(cx) => self.show_checks(window, cx),
+            "choose-check" => {
+                self.pending_check = None;
+                self.request_replace("previous", window, cx);
+            }
             "home" => {
                 self.folder_chooser = None;
                 self.navigate(Page::Home, window, cx);
@@ -1528,8 +1421,7 @@ impl Workspace {
             }
             "scan-log" => {
                 if let Some(scan) = &self.scan {
-                    let path = scan.directory.join("health/browser-sync.log");
-                    if path.is_file() {
+                    if let Some(path) = scan.diagnostic_log() {
                         cx.reveal_path(&path);
                     } else {
                         self.message = copy::tr(
@@ -1607,11 +1499,8 @@ impl Workspace {
                 self.save_preferences(cx);
             }
             "check" => self.check(window, cx),
-            "refresh" if self.nav.current == Page::Home => {
-                self.read_scan_label();
-                cx.notify()
-            }
-            "refresh" => self.refresh(window, cx),
+            "refresh" => self.watch_scan(cx),
+            "next-uncertain" => self.next_uncertain(window, cx),
             "keep" => self.decide(Decision::Keep, cx),
             "list-all" | "list-none" => {
                 self.select_visible(id == "list-all");
@@ -1664,7 +1553,7 @@ impl Workspace {
                 self.selection_range.reset();
                 let now = chrono::Utc::now();
                 if let Some(doc) = &self.doc {
-                    self.selected = doc
+                    let matches: BTreeSet<_> = doc
                         .items
                         .iter()
                         .filter(|item| {
@@ -1673,6 +1562,23 @@ impl Workspace {
                         })
                         .map(|item| item.id)
                         .collect();
+                    if matches.is_empty() {
+                        self.message = copy::tr(
+                            self.prefs.language,
+                            "没有尚未标记的失效书签，勾选未改变。",
+                            "No undecided dead links. Selection unchanged.",
+                        )
+                        .into();
+                        cx.notify();
+                        return;
+                    }
+                    self.selected = matches;
+                    if let Some(&id) = self.selected.first() {
+                        self.cursor = id;
+                        self.scroll
+                            .scroll_to_item(id, gpui::ScrollStrategy::Nearest);
+                        window.focus(&self.list_focus, cx);
+                    }
                     self.message = if self.prefs.language.prefers_chinese() {
                         format!(
                             "选中 {} 条有当前失效证据且尚未标记的书签。请复核后选择移除。",
@@ -1776,6 +1682,14 @@ impl Workspace {
             }
             _ => {}
         }
+    }
+}
+
+fn row_title(title: &str, lang: LanguageChoice) -> String {
+    if title.trim().is_empty() {
+        copy::tr(lang, "无标题书签", "Untitled bookmark").to_owned()
+    } else {
+        title.split_whitespace().collect::<Vec<_>>().join(" ")
     }
 }
 
@@ -2261,6 +2175,8 @@ impl Render for Workspace {
                 self.settings_page(palette, &button)
             } else if self.nav.current == Page::Manual {
                 self.manual_page(palette, &button, cx)
+            } else if self.nav.current == Page::Checks {
+                self.checks_page(palette, &button, cx)
             } else if self.nav.current == Page::Restore {
                 self.restore_page(palette, &button)
             } else if self.nav.current == Page::Cleanup {
@@ -2278,6 +2194,7 @@ impl Render for Workspace {
             return match self.nav.current {
                 Page::Cleanup => frame(t("迁移与原件清理", "Move bookmarks"), content),
                 Page::Manual => frame(t("手动清理清单", "Manual checklist"), content),
+                Page::Checks => frame(t("检测记录", "Check history"), content),
                 Page::Settings => frame(t("设置", "Settings"), content),
                 Page::Export => frame(t("预览与导出", "Preview & export"), content),
                 Page::Restore => frame(t("恢复上次审阅", "Restore review"), content),
@@ -2329,10 +2246,10 @@ impl Render for Workspace {
                             Some(Decision::Remove) => "Remove",
                             None => "Unreviewed",
                         };
-                        let title = if item.title.trim().is_empty() {
+                        let title = if narrow && item.title.trim().is_empty() {
                             item.url.clone()
                         } else {
-                            item.title.clone()
+                            row_title(&item.title, this.prefs.language)
                         };
                         let group = this
                             .show_duplicates
@@ -2654,15 +2571,7 @@ impl Render for Workspace {
         .flex_1()
         .min_h_0()
         .w_full();
-        let feedback = copy::text(
-            self.prefs.language,
-            if self.message.is_empty() {
-                "Import bookmarks or try the sample to begin."
-            } else {
-                &self.message
-            },
-        )
-        .to_owned();
+        let feedback = copy::text(self.prefs.language, &self.message).to_owned();
         let t = |zh, en| copy::tr(self.prefs.language, zh, en);
         let stat = |label: &'static str, number: usize, color| {
             div()
@@ -2689,8 +2598,8 @@ impl Render for Workspace {
                     .child(img(self.logo.clone()).size(px(pages::BRAND_SIZE/2.)).object_fit(gpui::ObjectFit::Contain))
                     .child(div().text_lg().font_weight(gpui::FontWeight::BOLD).child("BomaklC")))
                 .when(self.is_sample,|v|v.child(div().rounded_md().bg(rgb(palette.tint)).p_2().text_sm().text_color(rgb(palette.accent)).child(t("示例模式 · 返回首页即退出","Sample · Home ends this demo"))))
-                .when(self.scan.is_none() || self.scan_finished, |v|v.child(button("files-only",t("导入书签…","Import…"))))
-                .when(self.scan.is_none() || self.scan_finished, |v|v.child(button("restore-audit",t("恢复上次审阅…","Restore review…"))))
+                .when(!self.health.active(), |v|v.child(button("files-only",t("导入书签…","Import…"))))
+                .when(!self.health.active(), |v|v.child(button("restore-audit",t("恢复上次审阅…","Restore review…"))))
                 .child(button("duplicates", if self.show_duplicates { "All bookmarks" } else { "Exact duplicates" }))
                 .child(div().border_t_1().border_color(rgb(border)).my_2())
                 .child(stat(t("全部书签","Bookmarks"),count,ink))
@@ -2699,6 +2608,7 @@ impl Render for Workspace {
                 .child(stat(t("标记移除","Remove"),removed,palette.danger))
                 .child(div().border_t_1().border_color(rgb(border)).my_2())
                 .child(stat(t("预计导出","To export"),count.saturating_sub(removed),ink))
+                .child(self.health_panel(palette,&button))
                 .when(self.import_cancellation.is_some(),|v|v.child(button("cancel","Cancel import")))
                 .child(div().flex_1())
                 .child(div().text_xs().px_2().text_color(rgb(muted)).child(t("拖动可批量勾选。只有标记移除的书签才会从副本中排除。","Drag to select. Only bookmarks marked for removal are excluded from the export.")))
@@ -2709,8 +2619,7 @@ impl Render for Workspace {
                 .child(div().id("review-counts").role(gpui::Role::Status).aria_label(summary.clone()).text_sm().text_color(rgb(palette.accent)).child(if self.show_duplicates {if self.prefs.language.prefers_chinese() {format!("{} 组 · {} 条副本", self.duplicates.groups, self.duplicates.copies())} else {format!("{} groups · {} extra copies",self.duplicates.groups, self.duplicates.copies())}}else{count.to_string()}))
                 .child(div().flex_1())
                 .when(!self.undo.is_empty(), |bar| bar.child(button("undo", "Undo")))
-                .when(!self.show_duplicates && self.scan.is_some(), |b| b.child(button("refresh", "Refresh check")))
-                .when(!self.show_duplicates && (self.scan.is_none() || self.scan_finished),|b|b.child(button("check", "Check health")))
+                .when(!self.show_duplicates && !self.health.active() && count>0, |b| b.child(button("check", self.health.action_label(self.prefs.language))))
                 .child(button("export",t("预览与导出","Preview & export"))))
             .when(self.show_duplicates, |view| view.child(div().flex().flex_wrap().items_center().gap_2()
                     .when(visible > 0, |bar| bar.child(button("dup-tools", if self.selection_tools { "Hide batch tools" } else { "Batch selection…" }))
@@ -2726,7 +2635,7 @@ impl Render for Workspace {
             .child(div().flex().items_center().gap_1().flex_wrap()
                 .when(!self.show_duplicates && visible>0,|bar|bar.child(button("list-all","Select all bookmarks"))
                     .when(selected>0,|bar|bar.child(button("list-none","Deselect all")))
-                    .child(button("select-dead","Select confirmed dead")))
+                    .when(!self.health.active() && self.health.dead>0, |b| b.child(button("select-dead","Select confirmed dead"))))
                 .child(div().id("review-feedback").role(gpui::Role::Status).aria_label(feedback.clone()).flex_1().min_w_0().max_h(px(52.)).overflow_y_scroll().flex().gap_2().items_center().justify_end().when_some(busy_indicator, |row, indicator| row.child(indicator)).child(div().text_sm().text_color(rgb(muted)).child(feedback))))
             .when(self.doc.is_some(), |view| view.child(div().id("review-selection-list").role(gpui::Role::List)
                 .aria_label(copy::text(self.prefs.language, "Bookmark selection"))
@@ -2746,7 +2655,7 @@ impl Render for Workspace {
                     .child(button("keep", "Keep selected")).child(button("remove", "Remove selected")))
                 .when_some(self.doc.as_ref().and_then(|doc| doc.items.get(self.document_index(self.cursor)?)), |bar, item| {
                     let folder = if item.path.is_empty() {copy::tr(self.prefs.language,"根目录","Root").into()} else {item.path.join(" / ")};
-                    let detail = format!("{}  {}  ·  {}  ·  {}",copy::tr(self.prefs.language,"正在查看：","Viewing:"),folder,item.title,item.url);
+                    let detail = format!("{}  {}  ·  {}  ·  {}",copy::tr(self.prefs.language,"正在查看：","Viewing:"),folder,row_title(&item.title, self.prefs.language),item.url);
                     bar.child(div().id("detail-strip").role(gpui::Role::Status).aria_label(detail.clone()).flex_1().min_w_0().overflow_x_scroll().whitespace_nowrap().text_sm().text_color(rgb(muted)).child(detail))
                 })))
             .when(self.decisions==self.last_exported && self.export_receipt.is_some(), |v|v.child(self.cleanup_bar(&button,palette).child(button("manual",t("手动清理清单","Manual checklist")))))
@@ -2835,6 +2744,18 @@ pub fn start(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn review_labels_fit_one_line_even_when_the_title_is_blank_or_multiline() {
+        assert_eq!(
+            row_title(" \n ", LanguageChoice::SimplifiedChinese),
+            "无标题书签"
+        );
+        assert_eq!(
+            row_title(" Missing\n page ", LanguageChoice::English),
+            "Missing page"
+        );
+    }
+
     #[test]
     fn review_text_stays_readable_on_default_hover_and_selected_surfaces() {
         fn luminance(rgb: u32) -> f64 {

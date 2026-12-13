@@ -97,6 +97,31 @@ fn review_layout_hash(html: &str) -> Result<String> {
     Ok(blake3::hash(normalized.as_bytes()).to_hex().to_string())
 }
 
+fn parse_export(html: &str) -> Result<Html> {
+    let document = Html::parse_document(html);
+    ensure!(
+        document.select(&selector("a[href], dl")?).next().is_some(),
+        "not a bookmark HTML export: no bookmark links or folder list found"
+    );
+    Ok(document)
+}
+
+/// Read only the links reviewed by the App. A health check never rewrites the
+/// input, so it need not reconstruct a lossless tree from individual lines.
+pub fn check_file_targets(input: &Path) -> Result<Vec<super::BookmarkTargetInput>> {
+    let document = parse_export(&fs::read_to_string(input)?)?;
+    // Preserve the CLI's occurrence IDs: headings also consume an ordinal.
+    Ok(document
+        .select(&selector("h3, a[href]")?)
+        .enumerate()
+        .filter(|(_, entry)| entry.value().name() == "a")
+        .map(|(i, anchor)| super::BookmarkTargetInput {
+            bookmark_id: format!("file:imported-{}", i + 1),
+            original_url: anchor.value().attr("href").unwrap_or_default().to_owned(),
+        })
+        .collect())
+}
+
 impl ReviewDocument {
     pub fn load(input: &Path, db: Option<&Path>, source_review: Option<&Path>) -> Result<Self> {
         ensure!(
@@ -105,11 +130,7 @@ impl ReviewDocument {
         );
         let input_bytes = fs::read(input).with_context(|| format!("read {}", input.display()))?;
         let html = std::str::from_utf8(&input_bytes).context("exported HTML must be UTF-8")?;
-        let parsed = Html::parse_document(html);
-        ensure!(
-            parsed.select(&selector("a[href], dl")?).next().is_some(),
-            "not a bookmark HTML export: no bookmark links or folder list found"
-        );
+        let parsed = parse_export(html)?;
         let coverage = source_review
             .map(|path| -> Result<Value> {
                 serde_json::from_slice(
@@ -124,7 +145,7 @@ impl ReviewDocument {
             origins: Vec::new(),
             input_path: input.to_path_buf(),
             input_hash: blake3::hash(&input_bytes).to_hex().to_string(),
-            items: collect_items(html, &summaries)?,
+            items: collect_items(&parsed, &summaries)?,
             coverage,
         })
     }
@@ -513,10 +534,9 @@ fn remove_if_same_file(path: &Path, published: &File) -> Result<()> {
 }
 
 fn collect_items(
-    html: &str,
+    document: &Html,
     summaries: &HashMap<String, ReviewSummary>,
 ) -> Result<Vec<ReviewItem>> {
-    let document = Html::parse_document(html);
     let anchors = selector("a[href]")?;
     Ok(document
         .select(&anchors)

@@ -1,6 +1,45 @@
 use std::{fs, process::Command};
 
 #[test]
+fn empty_check_still_writes_its_plan_but_non_bookmark_input_fails(
+) -> Result<(), Box<dyn std::error::Error>> {
+    for (html, valid) in [("<DL><p></DL>", true), ("not bookmarks", false)] {
+        let temp = tempfile::tempdir()?;
+        fs::write(temp.path().join("input.html"), html)?;
+        let result = Command::new(env!("CARGO_BIN_EXE_browser-bookmark-sync"))
+            .current_dir(temp.path())
+            .args([
+                "check",
+                "--file",
+                "input.html",
+                "--slow",
+                "--scope",
+                "content",
+                "--export-dir",
+                "health",
+                "--limit",
+                "0",
+            ])
+            .output()?;
+        assert_eq!(result.status.success(), valid);
+        let plan = temp.path().join("health/probe-plan.json");
+        assert_eq!(plan.exists(), valid);
+        if valid {
+            let json: serde_json::Value = serde_json::from_slice(&fs::read(plan)?)?;
+            assert_eq!(json["targets"], serde_json::json!([]));
+            assert_eq!(json["site_preflight"]["targets"], serde_json::json!([]));
+        } else {
+            let status: serde_json::Value =
+                serde_json::from_slice(&fs::read(temp.path().join("health/check-status.json"))?)?;
+            assert_eq!(status["status"], "aborted");
+            assert_eq!(status["failure"], "bookmark_input");
+        }
+        assert!(!temp.path().join("bookmark-health.sqlite").exists());
+    }
+    Ok(())
+}
+
+#[test]
 fn disabled_delete_fails_before_checking_and_preserves_output(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let temp = tempfile::tempdir()?;

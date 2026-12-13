@@ -90,6 +90,61 @@ async fn run_batch(
 }
 
 #[tokio::test]
+async fn health_checks_the_same_links_as_review_even_with_non_line_based_html(
+) -> Result<(), Box<dyn Error>> {
+    use browser_bookmark_sync::health::review::ReviewDocument;
+    let root = tempfile::tempdir()?;
+    let input = root.path().join("input.html");
+    let html = r#"<!DOCTYPE NETSCAPE-Bookmark-file-1>
+<DL><p><DT><H3>Work &copy;</H3><DL><p>
+<DT><A HREF="http://batch.example.com/one?x=1&#38;y=2"></A><DT><A
+ href='http://batch.example.com/two'>Two
+lines</A>
+<DT><A HREF="http://batch.example.com/two">Other copy</A>
+<DT><A HREF="file:///example">Local only</A>
+</DL></DL>"#;
+    std::fs::write(&input, html)?;
+    let original = ReviewDocument::load(&input, None, None)?;
+    assert_eq!(original.items.len(), 4);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let proxy = format!("http://{}", listener.local_addr()?);
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let observed = Arc::clone(&requests);
+    let server = tokio::spawn(async move {
+        axum::serve(listener, axum::Router::new().fallback(move |uri: axum::http::Uri| {
+            let observed = Arc::clone(&observed);
+            async move {
+                observed.lock().await.push(uri.path_and_query().map(ToString::to_string));
+                axum::response::Html("<html><head><title>Article</title></head><body>A complete synthetic article served only from the loopback test proxy. This content does not require any browser or external network.</body></html>")
+            }
+        })).await
+    });
+    let _server = AbortServer(server.abort_handle());
+    let reports = root.path().join("review/health");
+    let result = run_batch(root.path(), &proxy, "review", 0, false, true).await?;
+    assert_eq!(result["counts"]["fresh_probe_targets"], 2);
+    let plan = read_json(reports.join("probe-plan.json"))?;
+    assert_eq!(plan["targets"][0]["probe_url"], original.items[0].url);
+    assert_eq!(
+        plan["targets"][1]["source_bookmark_ids"],
+        serde_json::json!(["file:imported-3", "file:imported-4"])
+    );
+    assert_eq!(plan["skipped"][0]["reason"], "UnsupportedScheme");
+    let mut requested = requests.lock().await.clone();
+    requested.sort();
+    assert_eq!(
+        requested,
+        ["/", "/one?x=1&y=2", "/two"].map(|s| Some(s.to_owned()))
+    );
+    let db = root.path().join("review/bookmark-health.sqlite");
+    let updated = ReviewDocument::load(&input, Some(&db), None)?;
+    assert!(updated.items[..3].iter().all(|item| item.verdict == "live"));
+    assert_eq!(updated.items[3].verdict, "untested");
+    assert_eq!(std::fs::read_to_string(input)?, html);
+    Ok(())
+}
+
+#[tokio::test]
 async fn successive_cli_batches_preserve_sources_and_only_probe_new_targets(
 ) -> Result<(), Box<dyn Error>> {
     // A local non-forwarding proxy answers every request; target names are never resolved.

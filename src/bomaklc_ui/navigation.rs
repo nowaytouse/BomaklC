@@ -4,6 +4,7 @@ pub(super) enum Page {
     #[default]
     Home,
     Review,
+    Checks,
     Restore,
     Export,
     Cleanup,
