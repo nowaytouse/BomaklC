@@ -38,7 +38,22 @@ pub(crate) fn recent() -> Result<Vec<SavedCheck>> {
     recent_in(&check_root()?)
 }
 
-// A history listing reads metadata, not the input, bookmark DB or page titles.
+pub(crate) const DEMO: &[u8] = include_bytes!("../tests/fixtures/native-grouped-review.html");
+
+// Old versions submitted the built-in sample as a normal check. Compare only
+// exact-size candidates, without parsing user input or guessing from hostnames.
+pub(crate) fn is_demo_copy(path: &Path) -> bool {
+    use std::io::Read;
+    if !fs::symlink_metadata(path).is_ok_and(|m| m.is_file() && m.len() == DEMO.len() as u64) {
+        return false;
+    }
+    let mut bytes = Vec::new();
+    fs::File::open(path)
+        .and_then(|f| f.take(DEMO.len() as u64 + 1).read_to_end(&mut bytes))
+        .is_ok()
+        && bytes == DEMO
+}
+
 fn recent_in(root: &Path) -> Result<Vec<SavedCheck>> {
     let entries = match fs::read_dir(root) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -58,6 +73,7 @@ fn recent_in(root: &Path) -> Result<Vec<SavedCheck>> {
             || request.is_symlink()
             || !directory.join("input.html").is_file()
             || directory.join("input.html").is_symlink()
+            || is_demo_copy(&directory.join("input.html"))
         {
             continue;
         }
@@ -280,6 +296,10 @@ pub fn begin(
     report: Option<&Value>,
     network: NetworkSettings,
 ) -> Result<ScanHandle> {
+    ensure!(
+        expected_hash != blake3::hash(DEMO).to_hex().as_str(),
+        "Sample checks stay offline"
+    );
     network.validate().map_err(anyhow::Error::msg)?;
     #[cfg(not(target_os = "macos"))]
     {
@@ -411,6 +431,22 @@ fn sha256(path: &Path) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn sample_copies_do_not_enter_recent_checks() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let batch = root.path().join("clean-demo");
+        fs::create_dir(&batch)?;
+        fs::write(batch.join("input.html"), DEMO)?;
+        fs::write(batch.join("launch-request.json"), "{}")?;
+        assert!(recent_in(root.path())?.is_empty());
+        assert!(batch.join("input.html").exists());
+        let mut edited = DEMO.to_vec();
+        edited[0] = b' ';
+        fs::write(batch.join("input.html"), edited)?;
+        assert_eq!(recent_in(root.path())?.len(), 1);
+        Ok(())
+    }
+
     #[test]
     fn recent_only_lists_submitted_copies_and_classifies_legacy_failure() -> Result<()> {
         let root = tempfile::tempdir()?;

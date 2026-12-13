@@ -16,6 +16,7 @@ pub(super) enum Phase {
     Detached,
     Verifying,
     Verified,
+    DemoDone,
     Unverified,
 }
 
@@ -98,6 +99,7 @@ impl Display {
         let t = |zh, en| copy::tr(language, zh, en);
         match &self.phase {
             Phase::Idle => t("尚未检测", "Not checked"),
+            Phase::DemoDone => t("演示结束 · 未联网", "Demo complete · offline"),
             Phase::Starting => t("准备检测…", "Preparing…"),
             Phase::Running(s) if s.state == "completed" => t("正在保存结果…", "Saving results…"),
             Phase::Running(s) if s.state == "aborted" => {
@@ -238,61 +240,87 @@ impl Workspace {
         let Some(handle) = self.scan.clone() else {
             return;
         };
+        self.live = live::View::default();
         self.health.phase = Phase::Starting;
         cx.notify();
-        self.scan_watch = Some(cx.spawn(async move |this, cx| loop {
-            let reader = handle.clone();
-            let status = cx.background_spawn(async move { reader.status() }).await;
-            let next = this.update(cx, |this, cx| {
-                if this.scan.as_ref().map(|s| &s.directory) != Some(&handle.directory) {
-                    return None;
-                }
-                let phase = status.map_or(Phase::Unreadable, |s| observed(s, this.doc.is_some()));
-                if matches!(phase, Phase::Failed(_)) {
-                    this.diagnostics.record("scan.failed");
-                }
-                if this.health.phase != phase {
-                    this.health.phase = phase;
-                    cx.notify();
-                }
-                match this.health.phase {
-                    Phase::Running(_) => Some(Next::Poll),
-                    Phase::Verifying => this
-                        .doc
-                        .as_ref()
-                        .map(|d| Next::Verify(d.input_path.clone())),
-                    _ => None,
-                }
-            });
-            match next {
-                Ok(Some(Next::Poll)) => {
-                    cx.background_executor()
-                        .timer(std::time::Duration::from_secs(2))
-                        .await;
-                }
-                Ok(Some(Next::Verify(input))) => {
-                    let reader = handle.clone();
-                    let result = cx
-                        .background_spawn(async move { verified_document(reader, input) })
-                        .await;
-                    let _ = this.update(cx, |this, cx| {
-                        if this.scan.as_ref().map(|s| &s.directory) != Some(&handle.directory) {
-                            return;
-                        }
-                        let Some(doc) = this.doc.as_mut() else { return };
-                        if result.and_then(|next| apply_results(doc, next)).is_ok() {
-                            this.health.summarize(doc);
-                            this.health.phase = Phase::Verified;
-                            this.diagnostics.record("scan.verified");
-                        } else {
-                            this.health.phase = Phase::Unverified;
-                            this.diagnostics.record("scan.verification_failed");
-                        }
+        self.scan_watch = Some(cx.spawn(async move |this, cx| {
+            let mut feed = live::Reader::default();
+            loop {
+                let reader = handle.clone();
+                let (new_feed, status, delta) = cx
+                    .background_spawn(async move {
+                        let mut status = reader.status();
+                        // A busy DB or a legacy worker only postpones the live preview.
+                        // The status file and the final coverage check remain authoritative.
+                        let delta = status
+                            .as_mut()
+                            .ok()
+                            .and_then(|s| feed.read(&reader, s).ok().flatten());
+                        (feed, status, delta)
+                    })
+                    .await;
+                feed = new_feed;
+                let next = this.update(cx, |this, cx| {
+                    if this.scan.as_ref().map(|s| &s.directory) != Some(&handle.directory) {
+                        return None;
+                    }
+                    let phase =
+                        status.map_or(Phase::Unreadable, |s| observed(s, this.doc.is_some()));
+                    if let Some(delta) = delta {
+                        this.live.previous = this.health.fraction().unwrap_or_default();
+                        this.live.push(delta);
                         cx.notify();
-                    });
-                    return;
+                    }
+                    if !matches!(phase, Phase::Running(_) | Phase::Verifying) {
+                        this.live = live::View::default();
+                    }
+                    if matches!(phase, Phase::Failed(_)) {
+                        this.diagnostics.record("scan.failed");
+                    }
+                    if this.health.phase != phase {
+                        this.health.phase = phase;
+                        cx.notify();
+                    }
+                    match this.health.phase {
+                        Phase::Running(_) => Some(Next::Poll),
+                        Phase::Verifying => this
+                            .doc
+                            .as_ref()
+                            .map(|d| Next::Verify(d.input_path.clone())),
+                        _ => None,
+                    }
+                });
+                match next {
+                    Ok(Some(Next::Poll)) => {
+                        cx.background_executor()
+                            .timer(std::time::Duration::from_millis(180))
+                            .await;
+                    }
+                    Ok(Some(Next::Verify(input))) => {
+                        let reader = handle.clone();
+                        let result = cx
+                            .background_spawn(async move { verified_document(reader, input) })
+                            .await;
+                        let _ = this.update(cx, |this, cx| {
+                            if this.scan.as_ref().map(|s| &s.directory) != Some(&handle.directory) {
+                                return;
+                            }
+                            let Some(doc) = this.doc.as_mut() else { return };
+                            this.live = live::View::default();
+                            if result.and_then(|next| apply_results(doc, next)).is_ok() {
+                                this.health.summarize(doc);
+                                this.health.phase = Phase::Verified;
+                                this.diagnostics.record("scan.verified");
+                            } else {
+                                this.health.phase = Phase::Unverified;
+                                this.diagnostics.record("scan.verification_failed");
+                            }
+                            cx.notify();
+                        });
+                        return;
+                    }
+                    _ => return,
                 }
-                _ => return,
             }
         }));
     }
@@ -303,7 +331,13 @@ impl Workspace {
         if let Some(index) = (1..=doc.items.len())
             .map(|step| (self.cursor + step) % doc.items.len())
             .find(|i| {
-                !self.decisions.contains_key(i) && uncertain(health_label(&doc.items[*i], now))
+                let item = &doc.items[*i];
+                !self.notes.contains_key(i)
+                    && !self.decisions.contains_key(i)
+                    && self.live.pages.get(&item.url).map_or_else(
+                        || !self.health.active() && uncertain(health_label(item, now)),
+                        |signal| uncertain(signal.kind.label()),
+                    )
             })
         {
             self.cursor = index;
@@ -319,8 +353,8 @@ impl Workspace {
         } else {
             self.message = copy::tr(
                 self.prefs.language,
-                "所有待复核书签均已标记。",
-                "All review items have decisions.",
+                "目前的待复核项均已标记或有人工结果。",
+                "All current review items have a decision or manual result.",
             )
             .into();
         }
@@ -395,21 +429,61 @@ impl Workspace {
                 },
             )
             .when_some(state.fraction(), |v, f| {
-                v.child(
-                    div().h(px(5.)).bg(rgb(p.line)).rounded_full().child(
-                        div()
-                            .h_full()
-                            .w(gpui::relative(f))
-                            .rounded_full()
-                            .bg(rgb(p.accent)),
-                    ),
-                )
+                v.child(self.live.progress_bar(p, f))
             })
             .when(state.active() && !state.needs_refresh(), |v| {
-                v.child(div().text_xs().text_color(rgb(p.muted)).child(t(
-                    "进度自动更新，可返回首页。",
-                    "Updates automatically. You can go Home.",
-                )))
+                let hint = if self.is_sample {
+                    t("离线演示 · 不保存", "Offline · not saved")
+                } else if matches!(&state.phase,Phase::Running(s) if s.phase=="site") {
+                    t(
+                        "先检查站点，再逐页更新书签。",
+                        "Site checks first, then each page.",
+                    )
+                } else {
+                    t(
+                        "实时预览 · 完成后核对",
+                        "Live preview · verified at the end",
+                    )
+                };
+                v.child(div().text_xs().text_color(rgb(p.muted)).child(hint))
+                    .when_some(self.live.last.as_ref(), |v, (host, signal)| {
+                        v.child(
+                            div()
+                                .flex()
+                                .gap_1()
+                                .text_xs()
+                                .text_color(rgb(p.muted))
+                                .child(div().flex_1().min_w_0().truncate().child(host.clone()))
+                                .when_some(signal.status, |v, code| {
+                                    v.child(format!("HTTP {code}"))
+                                }),
+                        )
+                    })
+            })
+            .when(!self.live.pages.is_empty(), |v| {
+                v.child(metric(
+                    t("可访问网址", "Reachable URLs"),
+                    self.live.reachable,
+                    p.success,
+                ))
+                .child(metric(
+                    t("待复核网址", "Review URLs"),
+                    self.live.review,
+                    p.caution,
+                ))
+                .when(self.live.dead > 0, |v| {
+                    v.child(metric(
+                        t("失效候选", "Dead candidates"),
+                        self.live.dead,
+                        p.danger,
+                    ))
+                })
+                .when(self.live.review > 0 && !self.show_duplicates, |v| {
+                    v.child(button(
+                        "next-uncertain",
+                        t("下一条待复核", "Next to review"),
+                    ))
+                })
             })
             .when(
                 failed && self.scan.is_some() && !matches!(state.phase, Phase::LaunchFailed(_)),
@@ -419,7 +493,9 @@ impl Workspace {
                 v.child(button("refresh", t("重新读取状态", "Reload status")))
             })
             .when(
-                !state.active() && state.live + state.uncertain + state.dead > 0,
+                !state.active()
+                    && self.live.pages.is_empty()
+                    && state.live + state.uncertain + state.dead > 0,
                 |v| {
                     v.when(failed, |v| {
                         v.child(
@@ -443,6 +519,13 @@ impl Workspace {
                     })
                 },
             )
+            .when(!self.notes.is_empty(), |v| {
+                v.child(metric(
+                    t("已人工复核", "Manual results"),
+                    self.notes.len(),
+                    p.accent,
+                ))
+            })
     }
 }
 

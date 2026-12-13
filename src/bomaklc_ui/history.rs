@@ -1,5 +1,6 @@
 //! Local post-export ledger. This module never opens or modifies a browser store.
-//! Only a completed export supplies rows. A checkmark records a user's note.
+//! Only a completed export supplies checklist rows. Link assessments live
+//! separately from that checklist and from the automatic health database.
 use super::{PreferencesStore, ReviewDocument};
 use crate::health::review::ReviewAudit;
 use anyhow::{ensure, Context, Result};
@@ -349,6 +350,58 @@ impl Store {
             })?;
         }
         Ok(())
+    }
+
+    pub fn link_notes(&self, input: &str) -> Result<super::link_review::Notes> {
+        let Some(loc) = self.location()? else {
+            return Ok(Default::default());
+        };
+        let db = Self::owned(&loc)?;
+        let exists: bool = db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='link_notes')",
+            [],
+            |row| row.get(0),
+        )?;
+        if !exists {
+            return Ok(Default::default());
+        }
+        let mut query = db.prepare("SELECT position,note FROM link_notes WHERE input_hash=?")?;
+        let mut rows = query.query([input])?;
+        let mut notes = super::link_review::Notes::new();
+        while let Some(row) = rows.next()? {
+            notes.insert(
+                usize::try_from(row.get::<_, i64>(0)?)?,
+                serde_json::from_str(row.get_ref(1)?.as_str()?)?,
+            );
+        }
+        Ok(notes)
+    }
+
+    // The input digest plus occurrence distinguishes even two identical URLs.
+    // No title, folder, URL or response is copied to the manual record.
+    pub fn save_link_notes(
+        &self,
+        input: &str,
+        changes: &[(usize, Option<super::link_review::Note>)],
+    ) -> Result<()> {
+        if changes.is_empty() {
+            return Ok(());
+        }
+        self.write(true,|db|{
+            db.execute_batch("CREATE TABLE IF NOT EXISTS link_notes (
+                input_hash TEXT NOT NULL, position INTEGER NOT NULL, note TEXT NOT NULL,
+                PRIMARY KEY (input_hash,position)) WITHOUT ROWID;")?;
+            let mut save=db.prepare("INSERT INTO link_notes VALUES (?1,?2,?3) ON CONFLICT(input_hash,position) DO UPDATE SET note=excluded.note")?;
+            for (id,note) in changes {
+                let id=i64::try_from(*id)?;
+                if let Some(note)=note {
+                    save.execute(params![input,id,serde_json::to_string(note)?])?;
+                } else {
+                    db.execute("DELETE FROM link_notes WHERE input_hash=? AND position=?",params![input,id])?;
+                }
+            }
+            Ok(())
+        })
     }
     /// Only the app-owned, self-contained database can move or be deleted.
     /// Hold the writer lease across copy, verification and pointer publication.

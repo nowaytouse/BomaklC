@@ -1355,6 +1355,7 @@ impl Workspace {
                         Ok(0)=>this.open_board(None,cx),
                         Ok(1)=>{
                             this.board=Board::default();
+                            if !this.is_sample {this.notes.clear();}
                             this.diagnostics=diagnostics::Session::local();
                             this.message=t("已删除整理记录库。","History deleted.").into();
                         }

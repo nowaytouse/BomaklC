@@ -27,7 +27,9 @@ mod folder_inputs;
 mod health_check;
 mod history;
 mod installed_sources;
+mod link_review;
 mod list_selection;
+mod live;
 mod manual;
 mod manual_files;
 mod navigation;
@@ -101,6 +103,9 @@ struct Workspace {
     cleanup_watch: Option<gpui::Task<()>>,
     cleanup_state: cleanup::Stage,
     health: health_check::Display,
+    live: live::View,
+    notes: link_review::Notes,
+    link_menu: Option<link_review::Menu>,
     recent_checks: Vec<native_scan::SavedCheck>,
     pending_check: Option<PathBuf>,
     scan_watch: Option<gpui::Task<()>>,
@@ -202,6 +207,9 @@ impl Workspace {
             cleanup_watch: None,
             cleanup_state: cleanup::Stage::Waiting,
             health: Default::default(),
+            live: Default::default(),
+            notes: Default::default(),
+            link_menu: None,
             recent_checks: Vec::new(),
             pending_check: None,
             scan_watch: None,
@@ -308,6 +316,7 @@ impl Workspace {
                 "keep",
                 "select-dead",
                 "next-uncertain",
+                "link-menu",
                 "remove",
                 "undo",
                 "export",
@@ -566,9 +575,10 @@ impl Workspace {
         sample: bool,
     ) {
         self.clear_review();
-        self.is_sample = sample;
+        self.is_sample =
+            sample || doc.input_hash == blake3::hash(native_scan::DEMO).to_hex().as_str();
         self.duplicates = duplicates::ExactDuplicates::find(&doc);
-        if !sample {
+        if !self.is_sample {
             self.diagnostics.record("import.ok");
         }
         let groups = self.duplicates.groups;
@@ -586,6 +596,19 @@ impl Workspace {
         self.nav.go(Page::Review);
         self.bound_input = crate::source_cleanup::is_bound_input(&doc.input_path);
         self.health.summarize(&doc);
+        if !self.is_sample {
+            match history::Store::local().and_then(|s| s.link_notes(&doc.input_hash)) {
+                Ok(notes) => self.notes = notes,
+                Err(_) => {
+                    self.message = copy::tr(
+                        self.prefs.language,
+                        "人工复核记录读取失败，请检查设置中的记录库。",
+                        "Manual results unavailable. Check History in Settings.",
+                    )
+                    .into()
+                }
+            }
+        }
         self.doc = Some(doc);
         self.directory = directory;
         self.source_profiles = native_sources::imported_profiles(&sources);
@@ -617,6 +640,9 @@ impl Workspace {
         self.cleanup_request = None;
         self.imported_html.clear();
         self.health = Default::default();
+        self.live = Default::default();
+        self.notes.clear();
+        self.link_menu = None;
         self.scan_watch = None;
         self.source_profiles.clear();
         self.source_details.clear();
@@ -735,10 +761,7 @@ impl Workspace {
                 .prefix("bookmark-cleaner-demo-")
                 .tempdir()?;
             let path = dir.path().join("sample.html");
-            std::fs::write(
-                &path,
-                include_bytes!("../tests/fixtures/native-grouped-review.html"),
-            )?;
+            std::fs::write(&path, native_scan::DEMO)?;
             let doc = ReviewDocument::load(&path, None, None)?;
             Ok((doc, dir))
         })();
@@ -750,7 +773,11 @@ impl Workspace {
     }
 
     fn check(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) {
-        if self.busy {
+        if self.busy || self.health.active() {
+            return;
+        }
+        if self.is_sample {
+            self.play_demo(cx);
             return;
         }
         if let Some(scan) = &self.scan {
@@ -1019,11 +1046,13 @@ impl Workspace {
             &self.preview.edits,
             Some(&preview.digest),
         );
-        self.diagnostics.record(if result.is_ok() {
-            "export.copy_saved"
-        } else {
-            "export.failed"
-        });
+        if !self.is_sample {
+            self.diagnostics.record(if result.is_ok() {
+                "export.copy_saved"
+            } else {
+                "export.failed"
+            });
+        }
         self.message = match result {
             Ok(audit) => {
                 self.last_exported.clone_from(&self.decisions);
@@ -1149,6 +1178,9 @@ impl Workspace {
         if self.prompting {
             return;
         }
+        if self.link_key(event, window, cx) {
+            return;
+        }
         // Esc leaves a chooser even when focus is on its pinned toolbar.
         if event.keystroke.key == "escape"
             && !event.keystroke.modifiers.modified()
@@ -1255,6 +1287,11 @@ impl Workspace {
             cx.notify();
             return;
         }
+        if count > 0 && key == "f10" && mods.shift && mods.number_of_modifiers() == 1 {
+            self.show_link_menu(self.cursor, None, window, cx);
+            cx.stop_propagation();
+            return;
+        }
         if mods.modified() {
             return;
         }
@@ -1262,6 +1299,7 @@ impl Workspace {
             "enter" if self.show_duplicates && self.list_focus.is_focused(window) => {
                 self.preview_one_copy(self.cursor, window, cx);
             }
+            "enter" if count > 0 && self.list_focus.is_focused(window) => self.open_current(cx),
             "space" if count > 0 => {
                 let Some(id) = self
                     .doc
@@ -1501,6 +1539,7 @@ impl Workspace {
             "check" => self.check(window, cx),
             "refresh" => self.watch_scan(cx),
             "next-uncertain" => self.next_uncertain(window, cx),
+            "link-menu" => self.show_link_menu(self.cursor, None, window, cx),
             "keep" => self.decide(Decision::Keep, cx),
             "list-all" | "list-none" => {
                 self.select_visible(id == "list-all");
@@ -1559,6 +1598,7 @@ impl Workspace {
                         .filter(|item| {
                             health_label(item, now) == "Confirmed dead"
                                 && !self.decisions.contains_key(&item.id)
+                                && !self.notes.contains_key(&item.id)
                         })
                         .map(|item| item.id)
                         .collect();
@@ -1988,6 +2028,7 @@ impl Render for Workspace {
                         .overflow_hidden()
                         .child(content),
                 )
+                .when_some(self.link_popup(palette, cx), |v, menu| v.child(menu))
         };
         if let Some(chooser) = &self.folder_chooser {
             return frame(
@@ -2267,39 +2308,8 @@ impl Render for Workspace {
                             item.path.join(" / ")
                         };
                         let url = &item.url;
-                        let health = health_label(item, chrono::Utc::now());
-                        let signal = match health {
-                            "Live" | "Recovered" => palette.success,
-                            "Confirmed dead" => palette.danger,
-                            "Untested" => muted,
-                            _ => palette.caution,
-                        };
+                        let (verdict, health_cell) = this.health_cell(item, palette);
                         let state = copy::text(this.prefs.language, state);
-                        let verdict = copy::text(this.prefs.language, health);
-                        let observed = match item.last_checked_at.as_deref() {
-                            None => copy::tr(this.prefs.language, "无检测记录", "Not checked")
-                                .to_owned(),
-                            Some(at) => chrono::DateTime::parse_from_rfc3339(at)
-                                .map(|at| {
-                                    at.with_timezone(&chrono::Local)
-                                        .format("%Y-%m-%d %H:%M")
-                                        .to_string()
-                                })
-                                .unwrap_or_else(|_| {
-                                    copy::tr(
-                                        this.prefs.language,
-                                        "时间无效 · 需复核",
-                                        "Invalid time · recheck",
-                                    )
-                                    .to_owned()
-                                }),
-                        };
-                        let attribution =
-                            if item.evidence.iter().any(|e| e.backend == "green_memory") {
-                                copy::tr(this.prefs.language, " · 沿用", " · remembered")
-                            } else {
-                                ""
-                            };
                         let weak = cx.entity().downgrade();
                         let row = div()
                             .id(("row", id))
@@ -2330,7 +2340,7 @@ impl Render for Workspace {
                                 });
                             })
                             .aria_label(format!(
-                                "{title}, {verdict}, {state}, {observed}{attribution}, {}",
+                                "{title}, {verdict}, {state}, {}",
                                 copy::text(
                                     this.prefs.language,
                                     if selected { "selected" } else { "not selected" }
@@ -2362,6 +2372,20 @@ impl Render for Workspace {
                             }))
                             .when(!selected, |v| v.hover(|s| s.bg(rgb(palette.header))))
                             .cursor_pointer()
+                            .on_mouse_down(
+                                gpui::MouseButton::Right,
+                                cx.listener(
+                                    move |this, event: &gpui::MouseDownEvent, window, cx| {
+                                        this.show_link_menu(
+                                            index,
+                                            Some(event.position),
+                                            window,
+                                            cx,
+                                        );
+                                        cx.stop_propagation();
+                                    },
+                                ),
+                            )
                             .on_mouse_down(
                                 gpui::MouseButton::Left,
                                 cx.listener(move |this, event: &gpui::MouseDownEvent, _, _| {
@@ -2452,48 +2476,7 @@ impl Render for Workspace {
                                         .child(folder),
                                 )
                             })
-                            .child(
-                                div()
-                                    .w(px(pages::HEALTH_WIDTH))
-                                    .flex_shrink_0()
-                                    .flex()
-                                    .flex_col()
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .items_center()
-                                            .gap_1()
-                                            .child(
-                                                div().size(px(7.)).rounded_full().bg(rgb(signal)),
-                                            )
-                                            .child(
-                                                div()
-                                                    .truncate()
-                                                    .text_color(rgb(signal))
-                                                    .child(verdict),
-                                            ),
-                                    )
-                                    .when(
-                                        item.last_checked_at.is_some() || !attribution.is_empty(),
-                                        |v| {
-                                            v.child(
-                                                div()
-                                                    .text_xs()
-                                                    .text_color(rgb(muted))
-                                                    .truncate()
-                                                    .child(if attribution.is_empty() {
-                                                        observed
-                                                    } else {
-                                                        format!(
-                                                            "{} · {observed}",
-                                                            attribution
-                                                                .trim_start_matches([' ', '·'])
-                                                        )
-                                                    }),
-                                            )
-                                        },
-                                    ),
-                            )
+                            .child(health_cell)
                             .child(
                                 div()
                                     .w(px(pages::DECISION_WIDTH))
@@ -2597,7 +2580,7 @@ impl Render for Workspace {
                 .child(div().flex().gap_2().items_center().py_3()
                     .child(img(self.logo.clone()).size(px(pages::BRAND_SIZE/2.)).object_fit(gpui::ObjectFit::Contain))
                     .child(div().text_lg().font_weight(gpui::FontWeight::BOLD).child("BomaklC")))
-                .when(self.is_sample,|v|v.child(div().rounded_md().bg(rgb(palette.tint)).p_2().text_sm().text_color(rgb(palette.accent)).child(t("示例模式 · 返回首页即退出","Sample · Home ends this demo"))))
+                .when(self.is_sample,|v|v.child(div().rounded_md().bg(rgb(palette.tint)).p_2().text_sm().text_color(rgb(palette.accent)).child(t("示例 · 回首页退出","Sample · Home to exit"))))
                 .when(!self.health.active(), |v|v.child(button("files-only",t("导入书签…","Import…"))))
                 .when(!self.health.active(), |v|v.child(button("restore-audit",t("恢复上次审阅…","Restore review…"))))
                 .child(button("duplicates", if self.show_duplicates { "All bookmarks" } else { "Exact duplicates" }))
@@ -2611,7 +2594,7 @@ impl Render for Workspace {
                 .child(self.health_panel(palette,&button))
                 .when(self.import_cancellation.is_some(),|v|v.child(button("cancel","Cancel import")))
                 .child(div().flex_1())
-                .child(div().text_xs().px_2().text_color(rgb(muted)).child(t("拖动可批量勾选。只有标记移除的书签才会从副本中排除。","Drag to select. Only bookmarks marked for removal are excluded from the export.")))
+                .child(div().text_xs().px_2().text_color(rgb(muted)).child(t("右键复核单条，拖动批量勾选。只有标记移除的书签才会从副本中排除。","Right-click to review, drag to select. Only items marked for removal are excluded.")))
                 .child(button("settings",t("设置","Settings")))
         ).child(div().flex_1().min_w_0().h_full().p_4().flex().flex_col().gap_2().bg(rgb(panel))
             .child(div().flex().items_center().flex_wrap().gap_2()
@@ -2619,7 +2602,7 @@ impl Render for Workspace {
                 .child(div().id("review-counts").role(gpui::Role::Status).aria_label(summary.clone()).text_sm().text_color(rgb(palette.accent)).child(if self.show_duplicates {if self.prefs.language.prefers_chinese() {format!("{} 组 · {} 条副本", self.duplicates.groups, self.duplicates.copies())} else {format!("{} groups · {} extra copies",self.duplicates.groups, self.duplicates.copies())}}else{count.to_string()}))
                 .child(div().flex_1())
                 .when(!self.undo.is_empty(), |bar| bar.child(button("undo", "Undo")))
-                .when(!self.show_duplicates && !self.health.active() && count>0, |b| b.child(button("check", self.health.action_label(self.prefs.language))))
+                .when(!self.show_duplicates && !self.health.active() && count>0, |b| b.child(button("check", if self.is_sample {t("演示检测","Demo check")} else {self.health.action_label(self.prefs.language)})))
                 .child(button("export",t("预览与导出","Preview & export"))))
             .when(self.show_duplicates, |view| view.child(div().flex().flex_wrap().items_center().gap_2()
                     .when(visible > 0, |bar| bar.child(button("dup-tools", if self.selection_tools { "Hide batch tools" } else { "Batch selection…" }))
@@ -2651,6 +2634,7 @@ impl Render for Workspace {
                     .when(self.show_duplicates,|v|v.child(div().w(px(94.)).flex().justify_center().child(copy::tr(self.prefs.language,"本组操作","This group"))))))
                 .child(rows)))
             .when(visible > 0, |v| v.child(div().min_h(px(42.)).flex_shrink_0().flex().items_center().gap_2()
+                .child(button("link-menu",t("人工复核…","Manual review…")))
                 .when(selected > 0, |bar| bar.child(div().text_sm().text_color(rgb(muted)).child(if self.prefs.language.prefers_chinese() {format!("已勾选 {selected} 条")} else {format!("{selected} picked")}))
                     .child(button("keep", "Keep selected")).child(button("remove", "Remove selected")))
                 .when_some(self.doc.as_ref().and_then(|doc| doc.items.get(self.document_index(self.cursor)?)), |bar, item| {

@@ -5,6 +5,7 @@ use gpui::{Div, Stateful};
 // Loading an old batch is read-only. Incomplete attempts have a reusable
 // input, but their partial database is never shown as verified evidence.
 fn read_saved(handle: &ScanHandle) -> anyhow::Result<(ReviewDocument, bool)> {
+    anyhow::ensure!(!native_scan::is_demo_copy(&handle.input()), "Offline demo");
     let status = handle.status()?;
     let verified = status.exit_code == Some(0);
     if verified {
@@ -56,7 +57,6 @@ impl Workspace {
                                 .unwrap_or_default();
                             this.accept(doc, None, sources);
                             this.scan = Some(handle);
-                            this.message.clear();
                             if verified {
                                 this.health.phase = health_check::Phase::Verified;
                             } else {

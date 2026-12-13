@@ -82,7 +82,9 @@ impl HealthDatabase {
         let json = serde_json::to_string(&target_evidence(bookmark_id, url, verdict, observations))
             .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?;
         let changed = self.conn.execute(
-            "UPDATE health_scan_targets SET result_json = ?1
+            "UPDATE health_scan_targets SET result_json = ?1,
+                 completion_seq = (SELECT COALESCE(MAX(completion_seq), 0) + 1
+                     FROM health_scan_targets WHERE scan_id = ?2 AND completion_seq IS NOT NULL)
              WHERE scan_id = ?2 AND bookmark_id = ?3 AND original_url = ?4 AND result_json IS NULL
              AND EXISTS (SELECT 1 FROM health_scans WHERE scan_id = ?2 AND completed = 0)",
             params![json, scan_id, bookmark_id, url],

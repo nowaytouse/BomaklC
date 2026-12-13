@@ -292,6 +292,7 @@ impl Workspace {
                         Some((std::mem::take(&mut this.decisions),std::mem::take(&mut this.undo),std::mem::take(&mut this.last_exported),std::mem::take(&mut this.selected),this.document_index(this.cursor).unwrap_or_default(),std::mem::take(&mut this.local_selections)))
                     } else {None};
                     let migration=this.nav.current==Page::Restore && this.nav.parent()==Page::Cleanup;
+                    let notes=if append {std::mem::take(&mut this.notes)} else {Default::default()};
                     this.browser_picker = None;
                     this.accept(
                         combined.document,
@@ -326,6 +327,15 @@ impl Workspace {
                         } else {
                             format!("Added {added} bookmarks; {total} in this review. Selections, decisions and undo were kept for the original {existing}.")
                         };
+                        if !notes.is_empty() {
+                            let changes:Vec<_>=notes.iter().map(|(&id,&note)|(id,Some(note))).collect();
+                            if let Some(doc)=&this.doc {
+                                if history::Store::local().and_then(|s|s.save_link_notes(&doc.input_hash,&changes)).is_err(){
+                                    this.message=copy::tr(l,"已追加，人工复核只在本次打开时保留。请检查记录库。","Appended. Manual reviews are in memory only. Check History.").into();
+                                }
+                            }
+                            this.notes.extend(notes);
+                        }
                     }
                     this.manual_files.clear();
                     Ok(())

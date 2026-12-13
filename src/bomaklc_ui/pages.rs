@@ -92,6 +92,8 @@ pub(super) fn icon_bytes(name: &str) -> Option<Vec<u8>> {
         "back" => "M15 5l-7 7 7 7",
         "expanded" => "M5 9l7 7 7-7",
         "tick" => "M5 12l5 5 9-10",
+        "external" => "M14 3h7v7 M21 3 10 14 M10 5H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5",
+        "undo" => "M9 4 3 10l6 6 M3 10h11a6 6 0 0 1 0 12",
         "picker-files" => "M5 2h9l5 5v15H5Z M14 2v6h5M9 13h6m-6 4h5",
         _ => return None,
     };
@@ -132,6 +134,7 @@ impl Workspace {
             }
         }
         self.drag = None;
+        self.link_menu = None;
         if target == Page::Home {
             if self.is_sample {
                 self.leave_review(cx);
@@ -503,20 +506,7 @@ impl Workspace {
                                 .child(status),
                         )
                         .when_some(self.health.fraction(), |v, f| {
-                            v.child(
-                                div()
-                                    .w_full()
-                                    .h(px(4.))
-                                    .rounded_full()
-                                    .bg(rgb(p.panel))
-                                    .child(
-                                        div()
-                                            .h_full()
-                                            .w(gpui::relative(f))
-                                            .rounded_full()
-                                            .bg(rgb(p.accent)),
-                                    ),
-                            )
+                            v.child(self.live.progress_bar(p, f))
                         })
                         .child(
                             div()
