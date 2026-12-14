@@ -15,7 +15,15 @@ cargo build --locked --release
 target/release/browser-bookmark-sync inventory
 ```
 
-在 macOS 上运行 `bash packaging/macos/build-app.sh`，可在项目根目录生成 `BomaklC.app`。构建脚本使用当前 Rust 工具链，应用进行本地临时签名。开发期间也可用下面的命令启动原生窗口。
+首次构建或 `SmartBuild.lock` 更新后，安装固定版本的 [Smart Build](https://github.com/nowaytouse/smart-build)。先下载锁定的依赖，后续构建可离线运行。
+
+```sh
+cargo install --locked --git https://github.com/nowaytouse/smart-build.git --rev "$(cat SmartBuild.lock)" smart-build
+cargo fetch --locked
+bash packaging/macos/build-app.sh --stage
+```
+
+`--stage` 只在 `.smart-build/` 生成临时签名的候选包。退出应用后去掉该参数，即可更新根目录的 `BomaklC.app`。若已有可信的旧包且没有构建记录，首次用 `--adopt` 接管并保留原包。请先将旧名称 `Bookmark Cleaner.app` 移到安全位置。运行 `smart-build --check` 复核。开发时也可以用以下命令启动原生窗口。
 
 ```sh
 cargo run --features gpui-ui --bin bomaklc

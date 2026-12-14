@@ -125,7 +125,15 @@ its own history database. CLI users who want the same behavior across isolated
 batches can pass the same `--green-memory FILE` with a fresh `--history-db` on
 each run; omitting it preserves the existing same-database resume behavior.
 
-On macOS, run `bash packaging/macos/build-app.sh` from the repository to build and maintain **`./BomaklC.app`**. This is the single delivery location; later builds replace that app after validation, and refuse replacement while it is running. Build intermediates and temporary packaging files stay under `target/`; no copy is installed into Downloads or Applications. The script uses the already-selected Rust toolchain and locked dependencies, and does not install or upgrade tools. The bundle is locally ad-hoc signed, not notarized.
+To build the macOS app, install [Smart Build](https://github.com/nowaytouse/smart-build) once per `SmartBuild.lock` revision. Fetch the locked dependencies before building offline.
+
+```sh
+cargo install --locked --git https://github.com/nowaytouse/smart-build.git --rev "$(cat SmartBuild.lock)" smart-build
+cargo fetch --locked
+bash packaging/macos/build-app.sh --stage
+```
+
+Inspect the signed candidate in `.smart-build/`. Omit `--stage` to update `./BomaklC.app` after quitting it. For a trusted existing app with no receipt, use `--adopt` once to keep a backup. Move a legacy `Bookmark Cleaner.app` aside first. Run `smart-build --check` to verify the installed bundle. Local builds use ad hoc signing without notarization.
 
 BomaklC uses a GPUI bookmark list with written health and decision labels. Green means current reachable evidence, red means current confirmed-dead evidence, amber means uncertainty or rechecking is needed, and gray means untested. Health and removal are independent. The window and app icon use the transparent cat-and-bookmark symbol.
 

@@ -14,6 +14,23 @@ use std::{
     path::Path,
 };
 
+fn sha256_hex(input: impl AsRef<[u8]>) -> String {
+    use std::fmt::Write as _;
+    let mut hex = String::with_capacity(64);
+    for byte in Sha256::digest(input) {
+        write!(&mut hex, "{byte:02x}").expect("writing to String cannot fail");
+    }
+    hex
+}
+
+#[test]
+fn receipt_digest_matches_browser_sha256() {
+    assert_eq!(
+        sha256_hex(b"abc"),
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    );
+}
+
 const PREFIX: &[u8] = b"<!DOCTYPE NETSCAPE-Bookmark-file-1>\n<!-- BomaklC Chrome handoff v1 -->\n";
 const BRAVE: &[u8] = b"<!DOCTYPE NETSCAPE-Bookmark-file-1>\n<!-- BomaklC Brave handoff v1 -->\n";
 
@@ -158,8 +175,8 @@ fn build_plan(doc: &ReviewDocument, audit: &ReviewAudit, migrated: bool) -> Resu
         } else {
             "bomaklc-source-cleanup-v1"
         },
-        source_sha256: format!("{:x}", Sha256::digest(&input)),
-        export_sha256: format!("{:x}", Sha256::digest(output)),
+        source_sha256: sha256_hex(&input),
+        export_sha256: sha256_hex(output),
         removed: if migrated {
             kept
         } else {
@@ -239,14 +256,14 @@ impl Request {
         };
         // A process reading ready.json must not be able to authorize by simply copying it.
         let proof = uuid::Uuid::new_v4().to_string();
-        plan.app_commitment = Some(format!("{:x}", Sha256::digest(proof.as_bytes())));
+        plan.app_commitment = Some(sha256_hex(proof.as_bytes()));
         ensure!(rows.len() == plan.removed.len(), "Recovery count mismatch");
         ensure!(
             recovery.len() <= HTML_LIMIT,
             "Recovery.html: {} bytes, limit 256 MiB",
             recovery.len()
         );
-        let recovery_hash = format!("{:x}", Sha256::digest(recovery.as_bytes()));
+        let recovery_hash = sha256_hex(recovery.as_bytes());
         plan.recovery_sha256 = Some(recovery_hash.clone());
         let bytes = plan.bytes()?;
         let directory = tempfile::Builder::new().prefix("BomaklC-").tempdir_in(
@@ -275,7 +292,7 @@ impl Request {
             } else {
                 "Chrome"
             },
-            digest: format!("{:x}", Sha256::digest(bytes)),
+            digest: sha256_hex(bytes),
         })
     }
 
@@ -377,21 +394,20 @@ impl Request {
         let mut plan = if let Some(p) = &self.profile {
             let (plan, rows, recovery) = p.build(doc, audit, self.migrated, direct)?;
             ensure!(
-                rows == self.rows
-                    && format!("{:x}", Sha256::digest(recovery)) == self.recovery_hash,
+                rows == self.rows && sha256_hex(recovery) == self.recovery_hash,
                 "Snapshot changed"
             );
             plan
         } else {
             build_plan(doc, audit, self.migrated)?
         };
-        plan.app_commitment = Some(format!("{:x}", Sha256::digest(self.proof.as_bytes())));
+        plan.app_commitment = Some(sha256_hex(self.proof.as_bytes()));
         plan.recovery_sha256 = Some(self.recovery_hash.clone());
         let bytes = plan.bytes()?;
         let path = self.directory.join("plan.json");
         let meta = path.symlink_metadata()?;
         ensure!(
-            format!("{:x}", Sha256::digest(&bytes)) == self.digest
+            sha256_hex(&bytes) == self.digest
                 && meta.is_file()
                 && meta.len() == bytes.len() as u64
                 && fs::read(path)? == bytes,
@@ -401,7 +417,7 @@ impl Request {
         ensure!(
             backup.symlink_metadata()?.is_file()
                 && backup.symlink_metadata()?.len() <= HTML_LIMIT as u64
-                && format!("{:x}", Sha256::digest(fs::read(backup)?)) == self.recovery_hash,
+                && sha256_hex(fs::read(backup)?) == self.recovery_hash,
             "Recovery file changed"
         );
         Ok(plan)
@@ -435,10 +451,7 @@ impl Request {
 
 fn validate_receipt(mut done: serde_json::Value, mut sent: serde_json::Value) -> Result<()> {
     let token = done.get_mut("receipt").context("Missing receipt")?.take();
-    let hash = format!(
-        "{:x}",
-        Sha256::digest(token.as_str().context("No receipt proof")?.as_bytes())
-    );
+    let hash = sha256_hex(token.as_str().context("No receipt proof")?.as_bytes());
     done.as_object_mut()
         .context("Invalid receipt")?
         .remove("receipt");
@@ -735,10 +748,7 @@ mod tests {
         assert_eq!(json["schema"], "bomaklc-migrated-cleanup-v1");
         assert_eq!(
             json["recovery_sha256"],
-            format!(
-                "{:x}",
-                Sha256::digest(fs::read(request.directory.join("Recovery.html"))?)
-            )
+            sha256_hex(fs::read(request.directory.join("Recovery.html"))?)
         );
         let expired = serde_json::json!({"digest":request.digest,"count":1,"expires":1,"nonce":uuid::Uuid::new_v4()});
         fs::write(
@@ -747,10 +757,7 @@ mod tests {
         )?;
         assert!(request.confirm(&doc, &audit).is_err());
         assert!(!request.directory.join("confirm.json").exists());
-        assert_eq!(
-            data["export_sha256"],
-            format!("{:x}", Sha256::digest(fs::read(&out)?))
-        );
+        assert_eq!(data["export_sha256"], sha256_hex(fs::read(&out)?));
         assert!(write_plan(&doc, &audit, &plan).is_err());
         assert_eq!(fs::read(&plan)?, bytes);
         let second = temp.path().join("refuse.json");

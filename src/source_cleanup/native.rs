@@ -60,7 +60,7 @@ pub(crate) fn capture(inventory: &InventoryReport, mut offset: usize) -> Vec<Pro
                 continue;
             }
             let stamps = entries.iter().map(|r| r.stamp.as_str()).collect::<Vec<_>>();
-            let digest = format!("{:x}", Sha256::digest(stamps.join("\n")));
+            let digest = sha256_hex(stamps.join("\n"));
             if !seen.insert(digest.clone()) {
                 ambiguous.insert(digest);
                 continue;
@@ -112,12 +112,9 @@ fn read_entries(path: &Path) -> Result<Vec<Entry>> {
                 let added = micros / 1000 - 11_644_473_600_000;
                 ensure!(added > 0 && !url.is_empty(), "Unverifiable bookmark");
                 // Same tuple as the extension. Includes the exact occurrence, not just its URL.
-                let stamp = format!(
-                    "{:x}",
-                    Sha256::digest(serde_json::to_vec(&(
-                        id, parent, title, url, added, &parents
-                    ))?)
-                );
+                let stamp = sha256_hex(serde_json::to_vec(&(
+                    id, parent, title, url, added, &parents,
+                ))?);
                 entries.push(Entry {
                     stamp,
                     title: title.into(),
@@ -270,7 +267,7 @@ impl Profile {
                     "bomaklc-native-marked-v1"
                 },
                 source_sha256: self.digest.clone(),
-                export_sha256: format!("{:x}", Sha256::digest(output)),
+                export_sha256: sha256_hex(output),
                 removed,
             },
             rows,

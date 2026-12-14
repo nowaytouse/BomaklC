@@ -67,7 +67,7 @@ pub fn relay(origin: &str) -> Result<()> {
                 if e.downcast_ref::<std::io::Error>()
                     .is_some_and(|e| e.kind() == std::io::ErrorKind::UnexpectedEof) =>
             {
-                return Ok(())
+                return Ok(());
             }
             Err(e) => return Err(e),
         };
@@ -364,7 +364,7 @@ fn serve(
     let bytes = plan.bytes()?;
     // Native plans contain only ASCII metadata and opaque fingerprints.
     ensure!(bytes.is_ascii(), "Unexpected plan encoding");
-    let digest = format!("{:x}", Sha256::digest(&bytes));
+    let digest = sha256_hex(&bytes);
     send(
         client,
         json!({"size":bytes.len(),"digest":digest,"exportHash":plan.export_sha256}),

@@ -65,8 +65,13 @@ jobs:
       - name: Cache cargo
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
-      - name: Build release
-        run: cargo build --locked --release --features gpui-ui --bin bomaklc --bin browser-bookmark-sync
+      - name: Build and verify the release app
+        run: |
+          revision=$(cat SmartBuild.lock)
+          [[ "$revision" =~ ^[0-9a-f]{40}$ ]]
+          cargo install --locked --git https://github.com/nowaytouse/smart-build.git --rev "$revision" smart-build
+          cargo fetch --locked
+          bash packaging/macos/build-app.sh --stage
 
       - name: Upload artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

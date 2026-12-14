@@ -39,12 +39,12 @@ tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 
 # File system operations & hashing (latest)
-walkdir = "3.1.0"
+walkdir = "3.1.1"
 blake3 = "1.8"
-sha2 = { version = "0.10.9", optional = true }
+sha2 = { version = "0.11.3", optional = true }
 
 # Time handling (latest)
-chrono = { version = "0.4.45", features = ["serde"] }
+chrono = { version = "0.4.46", features = ["serde"] }
 
 # Console output (latest)
 console = "0.16.8"
@@ -53,7 +53,7 @@ console = "0.16.8"
 uuid = { version = "1.29.3", features = ["v4"] }
 
 # Async runtime & HTTP (latest)
-tokio = { version = "1.54.1", features = ["full"] }
+tokio = { version = "1.54.2", features = ["full"] }
 tokio-cron-scheduler = "0.15.1"
 futures = "0.3.34"
 reqwest = { version = "0.13.5", features = ["json"] }
@@ -66,7 +66,7 @@ gpui = { package = "gpui-fast", version = "0.1.22", optional = true }
 gpui_platform = { package = "gpui-fast-platform", version = "0.1.22", features = ["font-kit", "x11", "wayland", "runtime_shaders"], optional = true }
 
 # SQLite for Firefox-based browsers (latest)
-rusqlite = { version = "0.43.0", features = ["backup", "bundled"] }
+rusqlite = { version = "0.44.0", features = ["backup", "bundled"] }
 
 # HTML parsing for Safari export (latest)
 scraper = "0.29.0"
@@ -84,14 +84,14 @@ cbc = "0.2.1"
 pbkdf2 = "0.13.0"
 sha1 = "0.11.0"
 hickory-resolver = { version = "0.26.4", features = ["https-ring", "tokio", "webpki-roots"] }
-psl = "2.1.276"
+psl = "2.1.278"
 
 [dev-dependencies]
 axum = "0.8.9"
 tempfile = "3.27.0"
 proptest = "1.12.0"
 # Deterministic two-connection snapshot tests; no tracing in release dependencies.
-rusqlite = { version = "0.43.0", features = ["trace"] }
+rusqlite = { version = "0.44.0", features = ["trace"] }
 
 [[test]]
 name = "integration_test"

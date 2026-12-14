@@ -1,0 +1,27 @@
+bins = ["bomaklc", "browser-bookmark-sync"]
+features = ["gpui-ui"]
+offline = true
+jobs = 2
+target_dir = "target"
+inputs = ["SmartBuild.lock", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "src"]
+
+[app]
+name = "BomaklC"
+executable = "bomaklc"
+identifier = "local.bsync.bookmark-review"
+
+[app.macos]
+plist = "packaging/macos/Info.plist"
+icon_png = "assets/branding/bomaklc-symbol.png"
+version_manifest = "Cargo.toml"
+workers_in_resources = true
+worker_names = { browser-bookmark-sync = "bsync" }
+
+[app.macos.resource_map]
+"browser-helper/manifest.json" = "browser-helper/manifest.json"
+"browser-helper/open.js" = "browser-helper/open.js"
+"browser-helper/bookmarks.mjs" = "browser-helper/bookmarks.mjs"
+"browser-helper/bindings.mjs" = "browser-helper/bindings.mjs"
+"browser-helper/review.mjs" = "browser-helper/review.mjs"
+"browser-helper/review.html" = "browser-helper/review.html"
+"browser-helper/review.css" = "browser-helper/review.css"
