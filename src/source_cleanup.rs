@@ -15,10 +15,11 @@ use std::{
 };
 
 fn sha256_hex(input: impl AsRef<[u8]>) -> String {
-    use std::fmt::Write as _;
+    const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut hex = String::with_capacity(64);
     for byte in Sha256::digest(input) {
-        write!(&mut hex, "{byte:02x}").expect("writing to String cannot fail");
+        hex.push(char::from(HEX[usize::from(byte >> 4)]));
+        hex.push(char::from(HEX[usize::from(byte & 0x0f)]));
     }
     hex
 }
