@@ -67,9 +67,10 @@ jobs:
 
       - name: Build and verify the release app
         run: |
-          revision=$(cat SmartBuild.lock)
+          revision=$(cat .github/smart-build-revision)
           [[ "$revision" =~ ^[0-9a-f]{40}$ ]]
           cargo install --locked --git https://github.com/nowaytouse/smart-build.git --rev "$revision" smart-build
+          [[ "$(smart-build --version)" == *"($revision)" ]]
           cargo fetch --locked
           bash packaging/macos/build-app.sh --stage
 

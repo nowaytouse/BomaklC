@@ -15,10 +15,10 @@ cargo build --locked --release
 target/release/browser-bookmark-sync inventory
 ```
 
-首次构建或 `SmartBuild.lock` 更新后，安装固定版本的 [Smart Build](https://github.com/nowaytouse/smart-build)。先下载锁定的依赖，后续构建可离线运行。
+本地安装 [Smart Build](https://github.com/nowaytouse/smart-build) 0.6.0 或更高版本。发布任务单独使用 `.github/smart-build-revision` 中的提交。先下载锁定的依赖，后续构建可离线运行。
 
 ```sh
-cargo install --locked --git https://github.com/nowaytouse/smart-build.git --rev "$(cat SmartBuild.lock)" smart-build
+cargo install --git https://github.com/nowaytouse/smart-build.git smart-build
 cargo fetch --locked
 bash packaging/macos/build-app.sh --stage
 ```

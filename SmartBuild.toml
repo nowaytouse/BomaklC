@@ -1,9 +1,10 @@
+minimum_smart_build = "0.6.0"
 bins = ["bomaklc", "browser-bookmark-sync"]
 features = ["gpui-ui"]
 offline = true
 jobs = 2
 target_dir = "target"
-inputs = ["SmartBuild.lock", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "src"]
+inputs = ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "src"]
 
 [app]
 name = "BomaklC"

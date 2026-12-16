@@ -5,7 +5,7 @@ cd "$(dirname "$0")/../.."
 fail() { printf 'Error: %s\n' "$*" >&2; exit 1; }
 
 [[ "$(uname -s)" == Darwin ]] || fail 'This app can only be built on macOS.'
-command -v smart-build >/dev/null || fail 'Install the Smart Build revision in SmartBuild.lock (see README.md).'
+command -v smart-build >/dev/null || fail 'Install Smart Build 0.6.0 or newer (see README.md).'
 case "$*" in
     --plan|--stage|--check|--verify) ;;
     ''|--adopt|--force)

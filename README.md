@@ -125,10 +125,10 @@ its own history database. CLI users who want the same behavior across isolated
 batches can pass the same `--green-memory FILE` with a fresh `--history-db` on
 each run; omitting it preserves the existing same-database resume behavior.
 
-To build the macOS app, install [Smart Build](https://github.com/nowaytouse/smart-build) once per `SmartBuild.lock` revision. Fetch the locked dependencies before building offline.
+Install [Smart Build](https://github.com/nowaytouse/smart-build) 0.6.0 or newer for local builds. Packaging CI uses the tested revision in `.github/smart-build-revision`. Fetch the locked dependencies before building offline.
 
 ```sh
-cargo install --locked --git https://github.com/nowaytouse/smart-build.git --rev "$(cat SmartBuild.lock)" smart-build
+cargo install --git https://github.com/nowaytouse/smart-build.git smart-build
 cargo fetch --locked
 bash packaging/macos/build-app.sh --stage
 ```
