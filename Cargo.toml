@@ -35,8 +35,8 @@ anyhow = "1.0.105"
 thiserror = "2.0.21"
 
 # Logging (latest)
-tracing = "0.1.44"
-tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+tracing = "0.1.45"
+tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
 
 # File system operations & hashing (latest)
 walkdir = "3.1.1"
@@ -62,8 +62,8 @@ async-trait = "0.1"
 tempfile = "3.27.0"
 
 # Native review window; no browser engine or local web server.
-gpui = { package = "gpui-fast", version = "0.1.22", optional = true }
-gpui_platform = { package = "gpui-fast-platform", version = "0.1.22", features = ["font-kit", "x11", "wayland", "runtime_shaders"], optional = true }
+gpui = { package = "gpui-fast", version = "0.1.23", optional = true }
+gpui_platform = { package = "gpui-fast-platform", version = "0.1.23", features = ["font-kit", "x11", "wayland", "runtime_shaders"], optional = true }
 
 # SQLite for Firefox-based browsers (latest)
 rusqlite = { version = "0.44.0", features = ["backup", "bundled"] }
@@ -84,7 +84,7 @@ cbc = "0.2.1"
 pbkdf2 = "0.13.0"
 sha1 = "0.11.0"
 hickory-resolver = { version = "0.26.4", features = ["https-ring", "tokio", "webpki-roots"] }
-psl = "2.1.278"
+psl = "2.1.279"
 
 [dev-dependencies]
 axum = "0.8.9"
