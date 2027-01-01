@@ -12,7 +12,8 @@ use std::path::{Path, PathBuf};
 use tracing::{debug, error, info, warn};
 
 use crate::browser_utils::{
-    file_fingerprint, optimistic_write_guard, FileFingerprint, OptimisticWriteGuard,
+    file_fingerprint, optimistic_write_guard, sync_existing_file, FileFingerprint,
+    OptimisticWriteGuard,
 };
 use crate::browsers::{
     get_all_adapters, Bookmark, BrowserAdapter, BrowserType, Cookie, HistoryItem, ReadingListItem,
@@ -128,6 +129,7 @@ pub struct SyncEngine {
     adapters: Vec<Box<dyn BrowserAdapter + Send + Sync>>,
     last_sync_time: Option<i64>,
     import_cancellation: cancellation::Cancellation,
+    import_installations: Option<Vec<crate::data_types::models::BrowserInstallation>>,
 }
 
 fn atomic_copy_replace(source: &Path, target: &Path) -> Result<()> {
@@ -142,7 +144,7 @@ fn atomic_copy_replace(source: &Path, target: &Path) -> Result<()> {
     let result = (|| -> Result<()> {
         std::fs::copy(source, &temp)
             .with_context(|| format!("Failed to stage restore from {}", source.display()))?;
-        std::fs::File::open(&temp)?.sync_all()?;
+        sync_existing_file(&temp)?;
         std::fs::rename(&temp, target)
             .with_context(|| format!("Failed to atomically restore {}", target.display()))?;
         Ok(())
@@ -168,15 +170,25 @@ impl SyncEngine {
             adapters,
             last_sync_time: None,
             import_cancellation: cancellation::Cancellation::default(),
+            import_installations: None,
         })
     }
 
-    #[cfg(feature = "native-gui")]
+    #[cfg(feature = "gpui-ui")]
     pub(crate) fn with_import_cancellation(
         mut self,
         cancellation: cancellation::Cancellation,
     ) -> Self {
         self.import_cancellation = cancellation;
+        self
+    }
+
+    #[cfg(feature = "gpui-ui")]
+    pub(crate) fn with_import_installations(
+        mut self,
+        installations: Vec<crate::data_types::models::BrowserInstallation>,
+    ) -> Self {
+        self.import_installations = Some(installations);
         self
     }
 
@@ -3901,13 +3913,7 @@ impl SyncEngine {
 
     /// Export bookmarks to HTML format (Netscape Bookmark File Format)
     pub(crate) fn export_bookmarks_to_html_internal(bookmarks: &[Bookmark]) -> String {
-        let mut html = String::from(
-            "<!DOCTYPE NETSCAPE-Bookmark-file-1>\n\
-             <META HTTP-EQUIV=\"Content-Type\" CONTENT=\"text/html; charset=UTF-8\">\n\
-             <TITLE>Bookmarks</TITLE>\n\
-             <H1>Bookmarks</H1>\n\
-             <DL><p>\n",
-        );
+        let mut html = String::from(exporter::NETSCAPE_HEADER);
 
         fn write_bookmark(html: &mut String, bookmark: &Bookmark, indent: usize) {
             let indent_str = "    ".repeat(indent);
@@ -4073,6 +4079,7 @@ mod tests {
             adapters: vec![Box::new(CancelReadAdapter(cancellation.clone()))],
             last_sync_time: None,
             import_cancellation: cancellation,
+            import_installations: None,
         };
         let directory = tempfile::tempdir().unwrap();
         let html = directory.path().join("cancelled.html");
@@ -4256,6 +4263,7 @@ mod tests {
                 })],
                 last_sync_time: None,
                 import_cancellation: cancellation::Cancellation::default(),
+                import_installations: None,
             };
             engine.restore_backup("Chrome", None).await.unwrap();
             if file_name == "places.sqlite" {
@@ -4279,6 +4287,7 @@ mod tests {
             adapters: vec![Box::new(MultiProfileWriteTestAdapter { path })],
             last_sync_time: None,
             import_cancellation: cancellation::Cancellation::default(),
+            import_installations: None,
         };
 
         let error = engine
@@ -5435,13 +5444,28 @@ impl SyncEngine {
         merge: bool,
         exclude_onion: bool,
         cancellation: &cancellation::Cancellation,
+        installations: Option<Vec<crate::data_types::models::BrowserInstallation>>,
+        inspect: impl FnOnce(&InventoryReport),
     ) -> Result<(Vec<Bookmark>, InventoryReport)> {
         let snapshots = tempfile::tempdir().context("create isolated profile snapshots")?;
-        let (tree, inventory, _) = collector::BookmarkCollector::collect_all_cancellable(
-            snapshots.path(),
-            exclude_onion,
-            cancellation,
-        )?;
+        let (tree, inventory, _) = if let Some(installations) = installations {
+            collector::BookmarkCollector::collect_discovered_installations_cancellable(
+                snapshots.path(),
+                exclude_onion,
+                installations,
+                cancellation,
+                true,
+            )?
+        } else {
+            collector::BookmarkCollector::collect_all_cancellable(
+                snapshots.path(),
+                exclude_onion,
+                cancellation,
+            )?
+        };
+        // The native review needs occurrence identities from this exact private
+        // snapshot, before the temporary directory goes away. Never reopen a profile.
+        inspect(&inventory);
         Ok((Self::legacy_bookmarks_from_tree(tree, merge), inventory))
     }
 
@@ -5464,6 +5488,8 @@ impl SyncEngine {
                 merge,
                 config.exclude_onion,
                 &cancellation::Cancellation::default(),
+                None,
+                |_| {},
             )?;
             all_bookmarks.extend(bookmarks);
             return Ok(all_bookmarks);
@@ -5543,8 +5569,31 @@ impl SyncEngine {
         output_path: &str,
         report_json_path: Option<&str>,
         config: &ExportConfig,
+        extra_bookmarks: Vec<Bookmark>,
+        external_source_reports: Vec<serde_json::Value>,
+    ) -> Result<usize> {
+        self.export_inspecting_snapshots(
+            browser_names,
+            output_path,
+            report_json_path,
+            config,
+            extra_bookmarks,
+            external_source_reports,
+            |_, _| {},
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn export_inspecting_snapshots(
+        &self,
+        browser_names: Option<&str>,
+        output_path: &str,
+        report_json_path: Option<&str>,
+        config: &ExportConfig,
         mut extra_bookmarks: Vec<Bookmark>,
         external_source_reports: Vec<serde_json::Value>,
+        inspect: impl FnOnce(&InventoryReport, usize) + Send,
     ) -> Result<usize> {
         self.import_cancellation.check()?;
         let merge = config.merge;
@@ -5553,7 +5602,8 @@ impl SyncEngine {
         let verbose = config.verbose;
         info!("📤 Exporting bookmarks to HTML...");
 
-        let comprehensive = config.all_profiles && Self::requests_all_browsers(browser_names);
+        let comprehensive = self.import_installations.is_some()
+            || config.all_profiles && Self::requests_all_browsers(browser_names);
         // Determine target browsers
         let target_adapters: Vec<_> = if comprehensive {
             Vec::new()
@@ -5614,11 +5664,18 @@ impl SyncEngine {
             all_bookmarks.extend(extra_bookmarks);
         }
 
-        if comprehensive {
+        if comprehensive
+            && self
+                .import_installations
+                .as_ref()
+                .is_none_or(|items| !items.is_empty())
+        {
             let (bookmarks, inventory) = Self::collect_comprehensive_profiles(
                 merge,
                 config.exclude_onion,
                 &self.import_cancellation,
+                self.import_installations.clone(),
+                |report| inspect(report, Self::count_all_bookmarks(&all_bookmarks)),
             )?;
             inventory_warnings = inventory.warnings.clone();
             for warning in &inventory.warnings {
@@ -5662,7 +5719,7 @@ impl SyncEngine {
                 }));
             }
             all_bookmarks.extend(bookmarks);
-        } else {
+        } else if !comprehensive {
             for adapter in &target_adapters {
                 self.import_cancellation.check()?;
                 let browser_name = adapter.browser_type().name();
@@ -6513,18 +6570,7 @@ pub async fn smart_organize_files(
 pub fn export_bookmarks_to_html(bookmarks: &[Bookmark], output_path: &str) -> Result<()> {
     let mut output = Vec::new();
 
-    // Write HTML header
-    writeln!(output, "<!DOCTYPE NETSCAPE-Bookmark-file-1>")?;
-    writeln!(output, "<!-- This is an automatically generated file.")?;
-    writeln!(output, "     It will be read and overwritten.")?;
-    writeln!(output, "     DO NOT EDIT! -->")?;
-    writeln!(
-        output,
-        "<META HTTP-EQUIV=\"Content-Type\" CONTENT=\"text/html; charset=UTF-8\">"
-    )?;
-    writeln!(output, "<TITLE>Bookmarks</TITLE>")?;
-    writeln!(output, "<H1>Bookmarks</H1>")?;
-    writeln!(output, "<DL><p>")?;
+    output.write_all(exporter::NETSCAPE_HEADER.as_bytes())?;
 
     // Write bookmarks recursively
     write_bookmarks_html_recursive(&mut output, bookmarks, 1)?;
@@ -6768,120 +6814,75 @@ fn parse_html_bookmarks(html: &str) -> Result<Vec<Bookmark>> {
     let lists = Selector::parse("dl").map_err(|e| anyhow::anyhow!("HTML selector: {e:?}"))?;
     let entries =
         Selector::parse("h3, a[href]").map_err(|e| anyhow::anyhow!("HTML selector: {e:?}"))?;
-    let expected_urls: Vec<String> = document
-        .select(&links)
-        .filter_map(|link| link.value().attr("href").map(str::to_owned))
-        .collect();
-    let expected_titles: Vec<String> = document
-        .select(&entries)
-        .map(|entry| {
-            let text: String = entry.text().collect();
-            if entry.value().name() == "h3" {
-                text.trim().to_owned()
-            } else {
-                text
-            }
-        })
-        .collect();
     anyhow::ensure!(
-        !expected_urls.is_empty() || document.select(&lists).next().is_some(),
+        document.select(&links).next().is_some() || document.select(&lists).next().is_some(),
         "not a bookmark HTML export: no bookmark links or folder list found"
     );
 
-    // 使用栈来追踪文件夹层级，保留完整的文件夹结构
+    const INCOMPLETE: &str = "bookmark HTML could not be parsed completely without data loss; re-export it in Netscape bookmark format before continuing";
+    // Keep the legacy record checks, but derive ownership from the same DOM
+    // heading identities as review. A line can close several lists at once.
+    let mut records = document.select(&entries);
     let mut root_bookmarks: Vec<Bookmark> = Vec::new();
-    let mut folder_stack: Vec<Bookmark> = Vec::new();
-    let mut id_counter = 0u64;
+    let mut folders: Vec<scraper::ElementRef<'_>> = Vec::new();
     let mut bookmark_count = 0usize;
     let mut folder_count = 0usize;
 
-    // 预处理：将多行合并，处理跨行的标签
-    let lines: Vec<&str> = html.lines().collect();
-    let mut i = 0;
-
-    while i < lines.len() {
-        let trimmed = lines[i].trim();
-
-        // 检测文件夹开始: <DT><H3...>FolderName</H3>
-        if trimmed.contains("<DT><H3") || trimmed.contains("<dt><h3") {
-            if let Some(folder_title) = extract_folder_title(trimmed) {
-                id_counter += 1;
-                folder_count += 1;
-                let add_date = extract_add_date(trimmed);
-                let folder = Bookmark {
-                    id: format!("folder-{id_counter}"),
-                    title: folder_title,
-                    url: None,
-                    folder: true,
-                    children: Vec::new(),
-                    date_added: add_date,
-                    date_modified: None,
-                };
-                folder_stack.push(folder);
-            }
-        }
-        // 检测文件夹内容结束: </DL>
-        else if trimmed.to_lowercase().starts_with("</dl>") {
-            if let Some(completed_folder) = folder_stack.pop() {
-                // 将完成的文件夹添加到父级或根级
-                if let Some(parent) = folder_stack.last_mut() {
-                    parent.children.push(completed_folder);
-                } else {
-                    root_bookmarks.push(completed_folder);
-                }
-            }
-        }
-        // 检测书签: <DT><A HREF="...">Title</A>
-        else if (trimmed.contains("<DT><A") || trimmed.contains("<dt><a"))
-            && (trimmed.contains("HREF=") || trimmed.contains("href="))
-        {
-            if let Some((url, title)) = extract_bookmark_info(trimmed) {
-                id_counter += 1;
-                bookmark_count += 1;
-                let add_date = extract_add_date(trimmed);
-                let bookmark = Bookmark {
-                    id: format!("imported-{id_counter}"),
-                    title,
-                    url: Some(url),
-                    folder: false,
-                    children: Vec::new(),
-                    date_added: add_date,
-                    date_modified: None,
-                };
-                // 添加到当前文件夹或根级
-                if let Some(current_folder) = folder_stack.last_mut() {
-                    current_folder.children.push(bookmark);
-                } else {
-                    root_bookmarks.push(bookmark);
-                }
-            }
-        }
-
-        i += 1;
-    }
-
-    // 处理未闭合的文件夹（容错）
-    while let Some(unclosed_folder) = folder_stack.pop() {
-        warn!("⚠️  未闭合的文件夹: {}", unclosed_folder.title);
-        if let Some(parent) = folder_stack.last_mut() {
-            parent.children.push(unclosed_folder);
+    for line in html.lines().map(str::trim) {
+        let lower = line.to_ascii_lowercase();
+        let Some((_, record)) = lower.split_once("<dt>") else {
+            continue;
+        };
+        let record = record.trim_start();
+        let (title, url) = if record.starts_with("<h3") {
+            (extract_folder_title(line).context(INCOMPLETE)?, None)
+        } else if record.starts_with("<a") && record.contains("href=") {
+            let (url, title) = extract_bookmark_info(line).context(INCOMPLETE)?;
+            (title, Some(url))
         } else {
-            root_bookmarks.push(unclosed_folder);
+            continue;
+        };
+        let entry = records.next().context(INCOMPLETE)?;
+        let folder = url.is_none();
+        let text: String = entry.text().collect();
+        anyhow::ensure!(
+            folder == (entry.value().name() == "h3")
+                && url.as_deref() == entry.attr("href")
+                && title == if folder { text.trim() } else { text.as_str() },
+            INCOMPLETE
+        );
+        let path = crate::health::review::folder_headings(entry);
+        folders.truncate(path.len());
+        anyhow::ensure!(folders.len() == path.len(), INCOMPLETE);
+        let mut siblings = &mut root_bookmarks;
+        for (heading, ancestor) in folders.iter().zip(path) {
+            anyhow::ensure!(heading.id() == ancestor.id(), INCOMPLETE);
+            siblings = &mut siblings.last_mut().context(INCOMPLETE)?.children;
         }
+        let ordinal = bookmark_count + folder_count + 1;
+        let item = Bookmark {
+            id: if folder {
+                format!("folder-{ordinal}")
+            } else {
+                format!("imported-{ordinal}")
+            },
+            title,
+            url,
+            folder,
+            children: Vec::new(),
+            date_added: extract_add_date(line),
+            date_modified: None,
+        };
+        if folder {
+            folder_count += 1;
+            folders.push(entry);
+        } else {
+            bookmark_count += 1;
+        }
+        siblings.push(item);
     }
+    anyhow::ensure!(records.next().is_none(), INCOMPLETE);
 
-    let mut pending: Vec<_> = root_bookmarks.iter().rev().collect();
-    let mut parsed_titles = Vec::new();
-    while let Some(bookmark) = pending.pop() {
-        parsed_titles.push(bookmark.title.as_str());
-        pending.extend(bookmark.children.iter().rev());
-    }
-    // The legacy line parser must not silently discard or alter entries accepted by HTML parsing.
-    anyhow::ensure!(
-        crate::url_checker::collect_urls_from_bookmarks(&root_bookmarks) == expected_urls
-            && parsed_titles == expected_titles,
-        "bookmark HTML could not be parsed completely without data loss; re-export it in Netscape bookmark format before continuing"
-    );
     info!(
         "📖 HTML解析完成: {} 书签, {} 文件夹 (保留结构)",
         bookmark_count, folder_count
@@ -6963,11 +6964,11 @@ fn extract_bookmark_info(line: &str) -> Option<(String, String)> {
 }
 
 fn html_unescape(s: &str) -> String {
-    s.replace("&amp;", "&")
-        .replace("&lt;", "<")
+    s.replace("&lt;", "<")
         .replace("&gt;", ">")
         .replace("&quot;", "\"")
         .replace("&#39;", "'")
+        .replace("&amp;", "&")
 }
 
 // ============================================================================

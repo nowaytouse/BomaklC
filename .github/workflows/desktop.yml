@@ -2,9 +2,13 @@ name: CI
 
 on:
   push:
-    branches: [master, main, codex/bookmark-health-hardening]
+    branches: [master]
   pull_request:
-    branches: [master, main, codex/bookmark-health-hardening]
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
@@ -12,66 +16,84 @@ env:
 
 jobs:
   test:
-    name: Test (${{ matrix.os }}, nightly)
-    runs-on: ${{ matrix.runner }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-latest]
-        # Keep check names stable while pinning images; macOS remains ARM64.
-        include:
-          - os: macos-latest
-            runner: macos-15
-
+    # Keep the existing check and artifact names on one native Apple Silicon runner.
+    name: Test (macos-latest, nightly)
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Install Rust
         run: rustup toolchain install --no-self-update && rustc --version --verbose
 
-      - name: Cache cargo
+      - name: Cache Cargo registry
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-targets: "false"
+          cache-bin: "false"
 
       - name: Check formatting
         run: cargo fmt -- --check
 
       - name: Run clippy
-        run: cargo clippy --locked --all-targets --features native-gui -- -D warnings
+        run: cargo clippy --locked --all-targets --features gpui-ui -- -D warnings
 
       - name: Build
         run: cargo build --locked --verbose
 
       - name: Run tests
-        run: cargo test --locked --features native-gui --verbose -- --test-threads=2
+        run: cargo test --locked --features gpui-ui --verbose -- --test-threads=2
 
-  build:
-    name: Build Release (${{ matrix.os }})
-    runs-on: ${{ matrix.runner }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-latest]
-        # Preserve artifact names and native ARM64 coverage without latest-image drift.
-        include:
-          - os: macos-latest
-            runner: macos-15
+      - name: Build and verify the release app
+        run: |
+          set -euo pipefail
+          revision=$(cat .github/smart-build-revision)
+          [[ "$revision" =~ ^[0-9a-f]{40}$ ]] || { echo "Invalid Smart Build revision" >&2; exit 1; }
+          work=$(mktemp -d "$RUNNER_TEMP/bomaklc.XXXXXX")
+          cargo install --locked --git https://github.com/nowaytouse/smart-build.git --rev "$revision" \
+            --root "$work" --target-dir "$work/target" smart-build
+          builder="$work/bin/smart-build"
+          version=$("$builder" --version)
+          [[ "$version" == *"($revision)" ]] || { echo "Unexpected Smart Build revision" >&2; exit 1; }
+          cargo fetch --locked
 
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+          # A preview has no delivery receipt. Build once in this disposable checkout.
+          [[ ! -e BomaklC.app && ! -L BomaklC.app ]] || { echo "Expected a clean checkout" >&2; exit 1; }
+          PATH="$work/bin:$PATH" bash packaging/macos/build-app.sh
+          ditto -c -k --sequesterRsrc --keepParent BomaklC.app "$RUNNER_TEMP/BomaklC-app.zip"
+          ditto -x -k "$RUNNER_TEMP/BomaklC-app.zip" "$work/unpacked"
+          app="$work/unpacked/BomaklC.app"
 
-      - name: Install Rust
-        run: rustup toolchain install --no-self-update && rustc --version --verbose
-
-      - name: Cache cargo
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-
-      - name: Build release
-        run: cargo build --locked --release --verbose
+          # --installed checks the extracted copy. Also require both standalone uploads.
+          "$builder" --check --installed "$app" --json |
+            jq -es --arg rev "$revision" '
+              length == 1 and (.[0] |
+                .builder == $rev and .status == "verified" and .profile == "release" and
+                .inspection == "selected_copy" and .inputs_match == true and .bundle_verified == true and
+                .artifacts_verified == true and .artifacts.verified == 2)
+            ' >/dev/null
+          codesign --verify --deep --strict "$app"
+          [[ -x target/release/bomaklc && -x target/release/browser-bookmark-sync ]] || exit 1
+          [[ -x "$app/Contents/Resources/bsync" ]] || exit 1
+          cmp BomaklC.app/Contents/Resources/bsync "$app/Contents/Resources/bsync"
+          cmp BomaklC.app/Contents/MacOS/bomaklc "$app/Contents/MacOS/bomaklc"
+          for file in manifest.json open.js bookmarks.mjs bindings.mjs review.mjs review.html review.css; do
+            cmp "browser-helper/$file" "$app/Contents/Resources/browser-helper/$file"
+          done
 
       - name: Upload artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: browser-bookmark-sync-${{ matrix.os }}
+          name: BomaklC-macos-latest
+          if-no-files-found: error
           path: |
             target/release/browser-bookmark-sync
-            target/release/browser-bookmark-sync.exe
+            target/release/bomaklc
+
+      - name: Upload verified app
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: BomaklC-macos-app
+          if-no-files-found: error
+          path: ${{ runner.temp }}/BomaklC-app.zip

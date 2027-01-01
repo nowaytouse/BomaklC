@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## BomaklC 0.2.0
+
+- New GPUI desktop workspace; the previous review interface remains available in compatibility mode.
+- Conservative and extra-gentle checks share the existing limiters, Retry-After cooldowns and positive-only local memory.
+- Local browser-family artwork and a larger app mark; user data remains separate from release artifacts.
+
 ## [Unreleased] - 2026-08-28
 
 ### Added
@@ -19,7 +25,7 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
-- **Full Safari Plist Harvesting**: Implemented `parse_safari_plist` recursively collecting Safari bookmarks into unified `BookmarkNode` trees.
+- **Safari plist collection**: Implemented recursive collection into unified `BookmarkNode` trees.
 - **Natural English Summary Generator**: Added `SUMMARY-REPORT.md` generation automatically accompanying sidecar audit packages.
 
 ### Changed

@@ -20,13 +20,93 @@ pub struct ScanHandle {
     pub directory: PathBuf,
 }
 
-#[derive(Default)]
+pub(crate) struct SavedCheck {
+    pub directory: PathBuf,
+    pub started: String,
+    pub status: Option<ScanStatus>,
+}
+
+fn check_root() -> Result<PathBuf> {
+    Ok(crate::native_preferences::PreferencesStore::local()?
+        .path()
+        .parent()
+        .context("App data directory missing")?
+        .join("checks"))
+}
+
+pub(crate) fn recent() -> Result<Vec<SavedCheck>> {
+    recent_in(&check_root()?)
+}
+
+pub(crate) const DEMO: &[u8] = include_bytes!("../tests/fixtures/native-grouped-review.html");
+
+// Old versions submitted the built-in sample as a normal check. Compare only
+// exact-size candidates, without parsing user input or guessing from hostnames.
+pub(crate) fn is_demo_copy(path: &Path) -> bool {
+    use std::io::Read;
+    if !fs::symlink_metadata(path).is_ok_and(|m| m.is_file() && m.len() == DEMO.len() as u64) {
+        return false;
+    }
+    let mut bytes = Vec::new();
+    fs::File::open(path)
+        .and_then(|f| f.take(DEMO.len() as u64 + 1).read_to_end(&mut bytes))
+        .is_ok()
+        && bytes == DEMO
+}
+
+fn recent_in(root: &Path) -> Result<Vec<SavedCheck>> {
+    let entries = match fs::read_dir(root) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        result => result?,
+    };
+    let mut candidates = Vec::new();
+    for entry in entries {
+        let entry = entry?;
+        if !entry.file_type()?.is_dir()
+            || !entry.file_name().to_string_lossy().starts_with("clean-")
+        {
+            continue;
+        }
+        let directory = entry.path();
+        let request = directory.join("launch-request.json");
+        if !request.is_file()
+            || request.is_symlink()
+            || !directory.join("input.html").is_file()
+            || directory.join("input.html").is_symlink()
+            || is_demo_copy(&directory.join("input.html"))
+        {
+            continue;
+        }
+        candidates.push((request.metadata()?.modified()?, directory));
+    }
+    candidates.sort_unstable_by(|a, b| b.cmp(a));
+    Ok(candidates
+        .into_iter()
+        .take(20)
+        .map(|(timestamp, directory)| {
+            let started = chrono::DateTime::<chrono::Local>::from(timestamp)
+                .format("%Y-%m-%d  %H:%M:%S")
+                .to_string();
+            let handle = ScanHandle { directory };
+            let status = handle.status().ok();
+            SavedCheck {
+                directory: handle.directory,
+                started,
+                status,
+            }
+        })
+        .collect())
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ScanStatus {
     pub state: String,
     pub phase: String,
     pub completed: Option<u64>,
     pub total: Option<u64>,
     pub exit_code: Option<i64>,
+    pub error: Option<String>,
+    pub failure: Option<String>,
 }
 
 impl ScanHandle {
@@ -40,9 +120,40 @@ impl ScanHandle {
         self.directory.join("import-report.json")
     }
 
+    pub fn diagnostic_log(&self) -> Option<PathBuf> {
+        [
+            "supervisor.stderr.log",
+            "health/browser-sync.log",
+            "run-manifest.json",
+        ]
+        .into_iter()
+        .map(|name| self.directory.join(name))
+        .find(|p| p.is_file() && !p.is_symlink())
+    }
+
+    // Older workers only left the underlying parse error on stderr. Recognize
+    // this exact diagnostic without copying paths or bookmark data to the UI.
+    fn legacy_parse_failure(&self) -> Option<String> {
+        use std::io::{Read, Seek, SeekFrom};
+        let path = self.directory.join("supervisor.stderr.log");
+        if !fs::symlink_metadata(&path).ok()?.is_file() {
+            return None;
+        }
+        let mut file = fs::File::open(path).ok()?;
+        let offset = file.metadata().ok()?.len().saturating_sub(8192);
+        file.seek(SeekFrom::Start(offset)).ok()?;
+        let mut tail = Vec::new();
+        file.take(8192).read_to_end(&mut tail).ok()?;
+        String::from_utf8_lossy(&tail)
+            .contains("bookmark HTML could not be parsed completely without data loss")
+            .then(|| "legacy_html".into())
+    }
+
     pub fn status(&self) -> Result<ScanStatus> {
-        let status = read_optional(&self.directory.join("health/check-status.json"))?;
+        // The worker publishes its receipt last. Never combine a new receipt
+        // with a stale progress snapshot read before the worker exited.
         let receipt = read_optional(&self.directory.join("process-exit.json"))?;
+        let status = read_optional(&self.directory.join("health/check-status.json"))?;
         let manifest = read_optional(&self.directory.join("run-manifest.json"))?;
         let exit_code = receipt
             .as_ref()
@@ -68,6 +179,23 @@ impl ScanHandle {
                 .and_then(|v| v["completed_targets"].as_u64()),
             total: status.as_ref().and_then(|v| v["total_targets"].as_u64()),
             exit_code,
+            failure: status
+                .as_ref()
+                .and_then(|s| s["failure"].as_str())
+                .map(str::to_owned)
+                .or_else(|| {
+                    if exit_code == Some(1)
+                        && status.as_ref().is_some_and(|s| s["phase"] == "preparing")
+                    {
+                        self.legacy_parse_failure()
+                    } else {
+                        None
+                    }
+                }),
+            error: manifest
+                .as_ref()
+                .and_then(|v| v["error"].as_str())
+                .map(str::to_owned),
         })
     }
 
@@ -88,6 +216,9 @@ impl ScanHandle {
         let targets = plan["targets"]
             .as_array()
             .context("Content target list missing")?;
+        let site_targets = plan["site_preflight"]["targets"]
+            .as_array()
+            .context("Site target list missing")?;
         ensure!(status.state == "completed", "Checking is not complete");
         if !targets.is_empty() {
             ensure!(
@@ -96,6 +227,9 @@ impl ScanHandle {
                     && status.completed == status.total,
                 "Content coverage counters are incomplete"
             );
+        }
+        if targets.is_empty() && site_targets.is_empty() && !self.db().exists() {
+            return Ok(());
         }
         let conn = Connection::open_with_flags(self.db(), OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         conn.pragma_update(None, "query_only", "ON")?;
@@ -127,7 +261,7 @@ impl ScanHandle {
         Ok(())
     }
 
-    fn verify_input(&self) -> Result<()> {
+    pub(crate) fn verify_input(&self) -> Result<()> {
         #[cfg(not(target_os = "macos"))]
         anyhow::bail!("Independent batch verification currently requires macOS");
         #[cfg(target_os = "macos")]
@@ -162,6 +296,10 @@ pub fn begin(
     report: Option<&Value>,
     network: NetworkSettings,
 ) -> Result<ScanHandle> {
+    ensure!(
+        expected_hash != blake3::hash(DEMO).to_hex().as_str(),
+        "Sample checks stay offline"
+    );
     network.validate().map_err(anyhow::Error::msg)?;
     #[cfg(not(target_os = "macos"))]
     {
@@ -170,12 +308,7 @@ pub fn begin(
     }
     #[cfg(target_os = "macos")]
     {
-        let preferences = crate::native_preferences::PreferencesStore::local()?;
-        let root = preferences
-            .path()
-            .parent()
-            .context("App data directory missing")?
-            .join("checks");
+        let root = check_root()?;
         fs::create_dir_all(&root)?;
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(&root, fs::Permissions::from_mode(0o700))?;
@@ -235,6 +368,11 @@ pub fn begin(
                 .arg(&binary_hash)
                 .arg("--timeout")
                 .arg(network.timeout_secs.to_string())
+                .arg("--scheduling")
+                .arg(match network.scheduling {
+                    crate::native_preferences::ScanScheduling::Conservative => "conservative",
+                    crate::native_preferences::ScanScheduling::ExtraGentle => "extra_gentle",
+                })
                 .arg("--dns-policy")
                 .arg(&dns_policy)
                 .arg("--dns-policy-sha256")
@@ -294,6 +432,57 @@ fn sha256(path: &Path) -> Result<String> {
 mod tests {
     use super::*;
     #[test]
+    fn sample_copies_do_not_enter_recent_checks() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let batch = root.path().join("clean-demo");
+        fs::create_dir(&batch)?;
+        fs::write(batch.join("input.html"), DEMO)?;
+        fs::write(batch.join("launch-request.json"), "{}")?;
+        assert!(recent_in(root.path())?.is_empty());
+        assert!(batch.join("input.html").exists());
+        let mut edited = DEMO.to_vec();
+        edited[0] = b' ';
+        fs::write(batch.join("input.html"), edited)?;
+        assert_eq!(recent_in(root.path())?.len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn recent_only_lists_submitted_copies_and_classifies_legacy_failure() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let batch = root.path().join("clean-synthetic");
+        fs::create_dir_all(batch.join("health"))?;
+        fs::write(batch.join("input.html"), "<DL></DL>")?;
+        assert!(recent_in(root.path())?.is_empty());
+        fs::write(batch.join("launch-request.json"), "{}")?;
+        fs::write(
+            batch.join("health/check-status.json"),
+            br#"{"status":"aborted","phase":"preparing"}"#,
+        )?;
+        fs::write(
+            batch.join("supervisor.stderr.log"),
+            "private diagnostic: bookmark HTML could not be parsed completely without data loss",
+        )?;
+        assert_eq!(
+            recent_in(root.path())?[0].status.as_ref().unwrap().failure,
+            None
+        );
+        fs::write(
+            batch.join("process-exit.json"),
+            br#"{"process_exit_code":1}"#,
+        )?;
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&batch, root.path().join("clean-linked"))?;
+        let history = recent_in(root.path())?;
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0].directory, batch);
+        let status = history[0].status.as_ref().unwrap();
+        assert_eq!(status.failure.as_deref(), Some("legacy_html"));
+        assert!(status.error.is_none());
+        Ok(())
+    }
+
+    #[test]
     fn invalid_network_is_rejected_before_batch_preparation() {
         let network = NetworkSettings {
             timeout_secs: 0,
@@ -322,6 +511,19 @@ mod tests {
         assert_eq!(state.state, "aborted");
         assert_eq!(state.completed, Some(9));
         assert!(handle.verify_complete().is_err());
+        fs::write(
+            directory.path().join("run-manifest.json"),
+            br#"{"status":"failed","error":"supervisor could not start"}"#,
+        )
+        .unwrap();
+        fs::write(
+            directory.path().join("process-exit.json"),
+            br#"{"process_exit_code":1}"#,
+        )
+        .unwrap();
+        let failed = handle.status().unwrap();
+        assert_eq!(failed.state, "failed");
+        assert_eq!(failed.error.as_deref(), Some("supervisor could not start"));
     }
 
     #[test]
@@ -385,7 +587,7 @@ mod tests {
             br#"{"scope":"content","partial":false,"targets":[],"site_preflight":{"targets":[]}}"#,
         )
         .unwrap();
-        Connection::open(handle.db()).unwrap().execute_batch("CREATE TABLE health_runs(run_id TEXT,completed INTEGER); CREATE TABLE health_checks(run_id TEXT,bookmark_id TEXT,original_url TEXT,finished_at TEXT);").unwrap();
+        // A check with no eligible site or content targets does not create a database.
         assert!(handle.verify_complete().is_ok());
         fs::write(
             directory.path().join("process-exit.json"),

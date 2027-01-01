@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use tracing::{debug, info, warn};
 
-use crate::browser_utils::{atomic_write_file, copy_stable_file};
+use crate::browser_utils::{atomic_write_file, copy_stable_file, sync_existing_file};
 
 fn backup_file_unique(source: &Path) -> Result<PathBuf> {
     let parent = source
@@ -24,7 +24,7 @@ fn backup_file_unique(source: &Path) -> Result<PathBuf> {
     } else {
         copy_stable_file(source, &backup)?;
     }
-    std::fs::File::open(&backup)?.sync_all()?;
+    sync_existing_file(&backup)?;
     Ok(backup)
 }
 

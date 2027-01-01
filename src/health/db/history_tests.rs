@@ -105,7 +105,7 @@ fn normal_open_migrates_v3_once_and_preserves_legacy_rows() {
     legacy_v3(&path);
 
     let db = HealthDatabase::open(&path).unwrap();
-    assert_eq!(schema_version(db.raw_conn_for_test()), 5);
+    assert_eq!(schema_version(db.raw_conn_for_test()), 6);
     assert_legacy_history(&db.get_url_history_details(URL, 10, 0).unwrap());
     assert!(db
         .get_url_scan_history(URL, 10, 0)
@@ -115,7 +115,7 @@ fn normal_open_migrates_v3_once_and_preserves_legacy_rows() {
     drop(db);
 
     let db = HealthDatabase::open(&path).unwrap();
-    assert_eq!(schema_version(db.raw_conn_for_test()), 5);
+    assert_eq!(schema_version(db.raw_conn_for_test()), 6);
     assert_legacy_history(&db.get_url_history_details(URL, 10, 0).unwrap());
     let rows: i64 = db
         .raw_conn_for_test()

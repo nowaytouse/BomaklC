@@ -286,6 +286,21 @@ impl HealthDatabase {
             )?;
         }
 
+        // Targets are registered up front and finish out of order. An indexed
+        // cursor lets the UI tail committed results without rescanning the batch.
+        // Pre-v6 batches keep their original final reports and no live cursor.
+        if current_version < 6 {
+            tx.execute_batch(
+                "ALTER TABLE health_scan_targets ADD COLUMN completion_seq INTEGER;
+                 CREATE UNIQUE INDEX idx_scan_completion ON health_scan_targets(scan_id, completion_seq)
+                 WHERE completion_seq IS NOT NULL;",
+            )?;
+            tx.execute(
+                "INSERT INTO health_schema_version (version, applied_at) VALUES (6, ?1)",
+                params![Utc::now().to_rfc3339()],
+            )?;
+        }
+
         tx.commit()?;
         Ok(())
     }

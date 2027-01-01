@@ -171,9 +171,9 @@ pub(super) fn write(
             .collect(),
     };
     let json = serde_json::to_vec_pretty(&report)?;
-    write_atomic(directory.join("health-provenance.json"), &json)?;
+    write_atomic(directory.join(super::PROVENANCE), &json)?;
     write_atomic(
-        directory.join(format!("{scope}-health-provenance.json")),
+        directory.join(format!("{scope}-{}", super::PROVENANCE)),
         &json,
     )
 }

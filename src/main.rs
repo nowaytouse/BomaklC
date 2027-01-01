@@ -5,7 +5,7 @@ use clap::{Parser, Subcommand};
 use tracing::{error, info, warn};
 
 use browser_bookmark_sync::{
-    browser_utils, browsers, data_types, expand_path, gui,
+    browser_utils, browsers, expand_path,
     health::{
         build_probe_plan, models::BackendObservation, reporting::ReportExporter,
         BookmarkTargetInput, DnsPolicy, HealthEngine, HealthEngineOptions, HealthVerdict,
@@ -35,17 +35,7 @@ fn parse_probe_scope(value: &str) -> std::result::Result<ProbeScope, String> {
     }
 }
 
-fn is_disabled_non_core_command(command: &Commands) -> bool {
-    matches!(
-        command,
-        Commands::History { .. }
-            | Commands::ExportData { .. }
-            | Commands::Gui { .. }
-            | Commands::Organize { .. }
-            | Commands::Pipeline { .. }
-            | Commands::WaterfoxCleanup { .. }
-    )
-}
+mod retired;
 
 const DEFAULT_TRUSTED_SITE_SKIP_LIST: &str = include_str!("../trusted_site_skip_list.json");
 
@@ -106,6 +96,64 @@ fn default_check_log_path(cli: &Cli) -> Option<std::path::PathBuf> {
     }
 }
 
+const CHECK_STATUS: &str = "check-status.json";
+const PROBE_PLAN: &str = "probe-plan.json";
+
+// Reject input aliases before logging, writing status or running a probe.
+fn preflight_check_input(command: &Commands, log: Option<&std::path::Path>) -> Result<()> {
+    let Commands::Check {
+        file: Some(file),
+        export_dir,
+        scope,
+        ..
+    } = command
+    else {
+        return Ok(());
+    };
+    let input = std::path::PathBuf::from(expand_path(file));
+    let check = |output: &std::path::Path| -> Result<()> {
+        // A missing "dir/.." can hide an existing file until the writer creates
+        // its parent. Resolve that prefix on disk so symlinks keep their meaning.
+        if let Some(prefix) = output.ancestors().find(|p| p.ends_with("..")) {
+            std::fs::create_dir_all(prefix)
+                .with_context(|| format!("prepare check directory {}", prefix.display()))?;
+        }
+        if input == output
+            || (output.is_file() && input.is_file() && same_file::is_same_file(&input, output)?)
+        {
+            anyhow::bail!(
+                "bookmark input conflicts with check output {}",
+                output.display()
+            );
+        }
+        Ok(())
+    };
+    if let Some(path) = log {
+        check(path)?;
+    }
+    if let Some(dir) = export_dir {
+        let dir = std::path::PathBuf::from(expand_path(dir));
+        check(&dir.join(CHECK_STATUS))?;
+        check(&dir.join(PROBE_PLAN))?;
+    }
+    // Content checks run a site preflight which can write its own reports.
+    let stages: &[_] = match scope {
+        ProbeScope::Site => &[ProbeScope::Site],
+        ProbeScope::Content => &[ProbeScope::Site, ProbeScope::Content],
+    };
+    for &stage in stages {
+        let dir = report_dir(export_dir.as_deref(), stage)
+            .unwrap_or_else(|| std::path::PathBuf::from(ReportExporter::DEFAULT_DIR));
+        // A new report directory cannot contain an existing input.
+        if dir.is_dir() {
+            for name in ReportExporter::output_names(stage) {
+                check(&dir.join(name))?;
+            }
+        }
+    }
+    Ok(())
+}
+
 struct CheckStatusGuard {
     writer: CheckStatusWriter,
     finished: bool,
@@ -122,6 +170,7 @@ struct CheckStatusWriter {
 
 struct CheckProgress {
     status: &'static str,
+    failure: Option<&'static str>,
     phase: &'static str,
     completed: usize,
     total: Option<usize>,
@@ -130,8 +179,8 @@ struct CheckProgress {
 
 impl CheckStatusGuard {
     fn start(export_dir: Option<&str>, scope: ProbeScope, input: Option<&str>) -> Self {
-        let path = export_dir
-            .map(|dir| std::path::PathBuf::from(expand_path(dir)).join("check-status.json"));
+        let path =
+            export_dir.map(|dir| std::path::PathBuf::from(expand_path(dir)).join(CHECK_STATUS));
         let guard = Self {
             writer: CheckStatusWriter {
                 path,
@@ -143,6 +192,7 @@ impl CheckStatusGuard {
                 started_at: chrono::Utc::now().to_rfc3339(),
                 progress: std::sync::Arc::new(std::sync::Mutex::new(CheckProgress {
                     status: "running",
+                    failure: None,
                     phase: "preparing",
                     completed: 0,
                     total: None,
@@ -197,6 +247,14 @@ impl CheckStatusGuard {
         }
     }
 
+    fn failure(&self, kind: &'static str) {
+        self.writer
+            .progress
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .failure = Some(kind);
+    }
+
     fn finish(&mut self) {
         self.finished = true;
         self.writer.write("completed");
@@ -225,6 +283,7 @@ impl CheckStatusWriter {
             "schema_version": 2,
             "pid": std::process::id(),
             "status": progress.status,
+            "failure": progress.failure,
             "scope": self.scope,
             "input": self.input,
             "started_at": self.started_at,
@@ -492,91 +551,12 @@ enum Commands {
         browsers: Option<String>,
     },
 
-    /// Smart organize bookmarks by URL patterns
-    #[command(alias = "org", alias = "o")]
-    #[command(hide = true)]
-    Organize {
-        /// Target browsers (ignored if --file is specified)
-        #[arg(short, long)]
-        browsers: Option<String>,
-
-        /// Input bookmark files (HTML/JSON) - organize from exported files instead of browser
-        /// Multiple files will be merged before organizing
-        #[arg(short, long, num_args = 1..)]
-        file: Option<Vec<String>>,
-
-        /// Output file path (auto-generated if not specified)
-        #[arg(short, long)]
-        output: Option<String>,
-
-        /// Custom rules file (JSON)
-        #[arg(short, long, required = true)]
-        rules: Option<String>,
-
-        /// Remove duplicate bookmarks by URL (default: true)
-        #[arg(short, long, default_value = "true")]
-        deduplicate: bool,
-
-        /// Remove empty folders after organizing (default: true)
-        #[arg(long, default_value = "true")]
-        clean: bool,
-
-        /// Show statistics
-        #[arg(short, long)]
-        stats: bool,
-
-        /// Preview only, no changes
-        #[arg(long)]
-        dry_run: bool,
-
-        /// Verbose output
-        #[arg(short = 'V', long)]
-        verbose: bool,
-
-        /// Template/rules backend (only `rules` is supported)
-        #[arg(long, default_value = "rules", hide = true)]
-        classifier: String,
-
-        /// Ollama model name
-        #[arg(long, default_value = "qwen2.5:7b")]
-        ollama_model: String,
-
-        /// Ollama API base URL
-        #[arg(long, default_value = "http://127.0.0.1:11434")]
-        ollama_url: String,
-
-        /// Number of bookmarks per Ollama request
-        #[arg(long, default_value = "20")]
-        ollama_batch_size: usize,
-    },
-
     /// Validate bookmark integrity
     #[command(alias = "v")]
     Validate {
         /// Detailed report
         #[arg(short, long)]
         detailed: bool,
-    },
-
-    /// Sync browsing history between browsers
-    #[command(alias = "hist")]
-    #[command(hide = true)]
-    History {
-        /// Target browsers
-        #[arg(short, long, default_value = "waterfox,brave-nightly")]
-        browsers: String,
-
-        /// Days to sync
-        #[arg(short, long, default_value = "30")]
-        days: i32,
-
-        /// Preview only
-        #[arg(long)]
-        dry_run: bool,
-
-        /// Verbose output
-        #[arg(short, long)]
-        verbose: bool,
     },
 
     /// Show available classification rules
@@ -695,82 +675,6 @@ enum Commands {
         output: String,
     },
 
-    /// Export sensitive browser data (passwords, cookies, downloads)
-    #[command(alias = "data")]
-    #[command(hide = true)]
-    ExportData {
-        /// Browser to export from
-        #[arg(short, long, default_value = "chrome")]
-        browser: String,
-
-        /// Export passwords
-        #[arg(long)]
-        passwords: bool,
-
-        /// Export cookies
-        #[arg(long)]
-        cookies: bool,
-
-        /// Export downloads
-        #[arg(long)]
-        downloads: bool,
-
-        /// Export all data types
-        #[arg(short, long)]
-        all: bool,
-
-        /// Output directory
-        #[arg(short, long, default_value = "~/Desktop/browser-export")]
-        output: String,
-
-        /// Output format: csv, json, netscape (cookies only)
-        #[arg(short, long, default_value = "csv")]
-        format: String,
-    },
-
-    /// Run hidden export -> health check pipeline without organization or browser writes
-    #[command(alias = "full-process", alias = "process", alias = "pipe")]
-    #[command(hide = true)]
-    Pipeline {
-        /// Output directory path
-        #[arg(short, long, default_value = "~/Downloads/pipeline_results")]
-        output_dir: String,
-
-        /// Source browsers (comma-separated, or 'all')
-        #[arg(short, long, default_value = "all")]
-        browsers: String,
-
-        /// Include extra HTML files, SQLite databases, or external profile directories
-        #[arg(short, long, num_args = 0..)]
-        include: Vec<String>,
-
-        /// Proxy URL for dead link checking
-        #[arg(short, long)]
-        proxy: Option<String>,
-
-        /// Check limit (0 = check all)
-        #[arg(short, long, default_value = "0")]
-        limit: usize,
-
-        /// Concurrent check tasks
-        #[arg(
-            short = 'c',
-            long,
-            default_value = "10",
-            value_parser = parse_positive_usize
-        )]
-        concurrency: usize,
-
-        /// HTTP timeout in seconds
-        #[arg(
-            short,
-            long,
-            default_value = "15",
-            value_parser = clap::value_parser!(u64).range(1..)
-        )]
-        timeout: u64,
-    },
-
     /// Merge check result HTML files into a single unified HTML file
     #[command(alias = "mr")]
     MergeResults {
@@ -783,22 +687,21 @@ enum Commands {
         output: String,
     },
 
-    /// Run full Waterfox bookmark cleanup process
-    #[command(alias = "wc")]
-    #[command(hide = true)]
-    WaterfoxCleanup {
-        /// Output file path
-        #[arg(short, long, default_value = "~/Downloads/waterfox_cleaned.html")]
-        output: String,
-    },
-
-    /// Launch local web GUI in browser (default: <http://127.0.0.1:7890>)
-    #[command(alias = "ui", alias = "dashboard")]
-    #[command(hide = true)]
-    Gui {
-        /// Port number for the local web server
-        #[arg(short, long, default_value = "7890")]
-        port: u16,
+    // Consume old invocations without constructing a browser, log path or output.
+    #[command(
+        name = "pipeline",
+        aliases = ["full-process", "process", "pipe", "history", "hist", "organize", "org", "o",
+                   "export-data", "data", "waterfox-cleanup", "wc"],
+        hide = true,
+        disable_help_flag = true,
+    )]
+    Retired {
+        #[arg(short = 'c', long, value_parser = parse_positive_usize)]
+        concurrency: Option<usize>,
+        #[arg(short, long, value_parser = clap::value_parser!(u64).range(1..))]
+        timeout: Option<u64>,
+        #[arg(allow_hyphen_values = true)]
+        arguments: Vec<std::ffi::OsString>,
     },
 }
 
@@ -813,7 +716,11 @@ fn print_sync_warning() {
 #[tokio::main]
 async fn main() -> Result<()> {
     let cli = Cli::parse();
+    if matches!(cli.command, Commands::Retired { .. }) {
+        return retired::refuse();
+    }
     let log_path = default_check_log_path(&cli);
+    preflight_check_input(&cli.command, log_path.as_deref())?;
     init_logging(log_path.as_deref())?;
     info!(
         event = "process_started",
@@ -1147,12 +1054,6 @@ async fn validate_exported_copy(
 }
 
 async fn run_cli(cli: Cli) -> Result<()> {
-    if is_disabled_non_core_command(&cli.command) {
-        anyhow::bail!(
-            "This legacy command is disabled: use the core collect/export/check/quarantine workflow; history, organization, legacy pipelines, sensitive export, and GUI are unsupported"
-        );
-    }
-
     match cli.command {
         Commands::Inventory { .. } => {
             use sync::collector::BookmarkCollector;
@@ -1557,100 +1458,11 @@ async fn run_cli(cli: Cli) -> Result<()> {
             engine.analyze_bookmarks(browsers.as_deref()).await?;
         }
 
-        Commands::Organize {
-            browsers: _,
-            file,
-            output,
-            rules,
-            deduplicate,
-            clean,
-            stats,
-            dry_run,
-            verbose,
-            classifier,
-            ollama_model,
-            ollama_url,
-            ollama_batch_size,
-        } => {
-            if rules.is_none() || classifier != "rules" {
-                println!(
-                    "Template organization is disabled unless --rules is provided with --classifier rules."
-                );
-                return Ok(());
-            }
-            let Some(input_files) = file else {
-                println!(
-                    "Browser organization is disabled; pass exported bookmark files with --file."
-                );
-                return Ok(());
-            };
-
-            let output_path = output.unwrap_or_else(|| {
-                let first_file = &input_files[0];
-                let path = std::path::Path::new(first_file);
-                let stem = path.file_stem().unwrap_or_default().to_string_lossy();
-                let ext = path.extension().unwrap_or_default().to_string_lossy();
-                if input_files.len() > 1 {
-                    format!(
-                        "merged_organized.{}",
-                        if ext.is_empty() { "html" } else { &ext }
-                    )
-                } else {
-                    format!(
-                        "{}_organized.{}",
-                        stem,
-                        if ext.is_empty() { "html" } else { &ext }
-                    )
-                }
-            });
-            if input_files.len() > 1 {
-                info!("🧠 Organizing bookmarks from {} files:", input_files.len());
-                for f in &input_files {
-                    info!("   📄 {}", f);
-                }
-            } else {
-                info!("🧠 Organizing bookmarks from file: {}", input_files[0]);
-            }
-            info!("   📤 Output: {}", output_path);
-            sync::smart_organize_files(
-                &input_files.iter().map(String::as_str).collect::<Vec<_>>(),
-                &output_path,
-                rules.as_deref(),
-                &classifier,
-                &ollama_model,
-                &ollama_url,
-                ollama_batch_size,
-                deduplicate,
-                clean,
-                stats,
-                dry_run,
-                verbose,
-            )
-            .await?;
-            if !dry_run {
-                info!("✅ Organized bookmarks saved to: {}", output_path);
-            }
-        }
-
         Commands::Validate { detailed } => {
             info!("🔍 Validating bookmarks...");
             let engine = SyncEngine::new()?;
             let report = engine.validate(detailed)?;
             println!("{report}");
-        }
-
-        Commands::History {
-            browsers,
-            days,
-            dry_run,
-            verbose,
-        } => {
-            info!("📜 Syncing browser history");
-            info!("   Browsers: {}", browsers);
-            info!("   Range: {} days", days);
-            let mut engine = SyncEngine::new()?;
-            engine.sync_history(Some(days), dry_run, verbose).await?;
-            info!("✅ History sync complete!");
         }
 
         Commands::Rules => {
@@ -1719,8 +1531,8 @@ async fn run_cli(cli: Cli) -> Result<()> {
                     info!("输出文件: {out}");
                 }
             }
-            if let Some(ref p) = proxy {
-                info!("代理: {}", p);
+            if proxy.is_some() {
+                info!("代理: 已配置");
             } else {
                 info!("代理: 未配置 (仅直连模式)");
             }
@@ -1748,18 +1560,26 @@ async fn run_cli(cli: Cli) -> Result<()> {
                 Vec::new();
             let mut target_inputs = Vec::new();
             let mut file_bookmarks: Option<Vec<browsers::Bookmark>> = None;
+            let health_check = scope == ProbeScope::Content || history_db.is_some() || slow;
 
             if let Some(ref input_file) = file {
                 // 从文件读取
                 let expanded = expand_path(input_file);
                 info!("📖 从文件读取: {}", expanded);
-                let bookmarks = sync::import_bookmarks_from_html(&expanded)
+                if health_check {
+                    target_inputs = browser_bookmark_sync::health::review::check_file_targets(
+                        std::path::Path::new(&expanded),
+                    )
+                    .inspect_err(|_| status_guard.failure("bookmark_input"))
                     .with_context(|| format!("读取收藏夹文件失败: {expanded}"))?;
-                let urls = collect_urls_from_bookmarks(&bookmarks);
-                let bookmark_count: usize = bookmarks.iter().map(count_tree).sum();
-                info!("   {} 个书签, {} 个URL", bookmark_count, urls.len());
-                target_inputs.extend(collect_bookmark_target_inputs(&bookmarks, "file"));
-                file_bookmarks = Some(bookmarks);
+                    info!("   {} 条书签（含重复）", target_inputs.len());
+                } else {
+                    // Legacy export paths require the original tree, not just links.
+                    let bookmarks = sync::import_bookmarks_from_html(&expanded)
+                        .with_context(|| format!("读取收藏夹文件失败: {expanded}"))?;
+                    target_inputs.extend(collect_bookmark_target_inputs(&bookmarks, "file"));
+                    file_bookmarks = Some(bookmarks);
+                }
             } else {
                 // 从浏览器读取
                 let _engine = SyncEngine::new()?;
@@ -1848,14 +1668,15 @@ async fn run_cli(cli: Cli) -> Result<()> {
                 }
             }
 
-            if target_inputs.is_empty() {
+            if target_inputs.is_empty() && !from_file {
                 info!("没有找到收藏夹URL");
                 status_guard.finish();
                 return Ok(());
             }
 
             let trusted_list = load_trusted_site_skip_list(trusted_site_skip_list.as_deref())?;
-            let dns_policy_config = load_dns_policy(dns_policy.as_deref())?;
+            let dns_policy_config = load_dns_policy(dns_policy.as_deref())
+                .inspect_err(|_| status_guard.failure("dns_policy"))?;
             let mut plan = build_probe_plan(&target_inputs, scope);
             let mut site_preflight_engine = None;
             let site_preflight_plan = if scope == ProbeScope::Content {
@@ -1929,7 +1750,7 @@ async fn run_cli(cli: Cli) -> Result<()> {
             }
 
             // ── 新引擎路径: 提供 --history-db 或 --slow 时走 HealthEngine ──────────
-            if scope == ProbeScope::Content || history_db.is_some() || slow {
+            if health_check {
                 // Deterministic interleaving prevents thousands of URLs from one host from
                 // monopolizing the scheduler window while preserving the selected URL set.
                 let mut targets = planned_targets.clone();
@@ -2042,7 +1863,7 @@ async fn run_cli(cli: Cli) -> Result<()> {
                         if std::path::Path::new(&out).exists() {
                             let backup = format!("{out}.backup-{}", uuid::Uuid::new_v4());
                             std::fs::copy(&out, &backup)?;
-                            std::fs::File::open(&backup)?.sync_all()?;
+                            browser_utils::sync_existing_file(&backup)?;
                             println!("  🛟 原输出已备份: {backup}");
                         }
                         std::fs::rename(&temp, &out)?;
@@ -2305,372 +2126,13 @@ async fn run_cli(cli: Cli) -> Result<()> {
             info!("✅ Backup complete: {}", output);
         }
 
-        Commands::ExportData {
-            browser,
-            passwords,
-            cookies,
-            downloads,
-            all,
-            output,
-            format,
-        } => {
-            let output_dir = expand_path(&output);
-            std::fs::create_dir_all(&output_dir)?;
-
-            info!("🔐 Exporting browser data");
-            info!("   Browser: {}", browser);
-            info!("   Output: {}", output_dir);
-            info!("   Format: {}", format);
-
-            let export_passwords = passwords || all;
-            let export_cookies = cookies || all;
-            let export_downloads = downloads || all;
-
-            // Get browser database paths
-            let home = std::env::var("HOME")
-                .map_err(|e| anyhow::anyhow!("获取 HOME 环境变量失败: {e}"))?;
-            let db_base = match browser.to_lowercase().as_str() {
-                "chrome" | "google chrome" => {
-                    format!("{home}/Library/Application Support/Google/Chrome/Default")
-                }
-                "edge" | "microsoft edge" => {
-                    format!("{home}/Library/Application Support/Microsoft Edge/Default")
-                }
-                "brave" => format!(
-                    "{home}/Library/Application Support/BraveSoftware/Brave-Browser/Default"
-                ),
-                "arc" => format!("{home}/Library/Application Support/Arc/User Data/Default"),
-                _ => {
-                    error!("❌ Unsupported browser: {}", browser);
-                    return Ok(());
-                }
-            };
-
-            // Copy databases to temp for safety
-            let temp_dir = tempfile::Builder::new()
-                .prefix("browser-sync-export-")
-                .tempdir()
-                .context("create private isolated export directory")?;
-
-            if export_passwords {
-                info!("🔑 Exporting passwords...");
-                let login_db = format!("{db_base}/Login Data");
-                let temp_db = temp_dir.path().join("LoginData");
-
-                if std::path::Path::new(&login_db).exists() {
-                    std::fs::copy(&login_db, &temp_db)?;
-
-                    match data_types::extract_chromium_passwords(&temp_db, &browser) {
-                        Ok(passwords) => {
-                            let output_file = std::path::Path::new(&output_dir)
-                                .join(format!("passwords_{browser}.{format}"));
-
-                            match format.as_str() {
-                                "json" => {
-                                    data_types::password::export_to_json(&passwords, &output_file)?;
-                                }
-                                _ => data_types::password::export_to_csv(&passwords, &output_file)?,
-                            }
-
-                            info!(
-                                "   ✅ {} passwords exported to {}",
-                                passwords.len(),
-                                output_file.display()
-                            );
-                        }
-                        Err(e) => warn!("   ⚠️ Failed to export passwords: {}", e),
-                    }
-
-                    if let Err(e) = std::fs::remove_file(&temp_db) {
-                        tracing::debug!("清理临时数据库拷贝 '{}' 失败: {}", temp_db.display(), e);
-                    }
-                } else {
-                    warn!("   ⚠️ Login Data not found");
-                }
-            }
-
-            if export_cookies {
-                info!("🍪 Exporting cookies...");
-                let cookies_db = format!("{db_base}/Cookies");
-                let temp_db = temp_dir.path().join("Cookies");
-
-                if std::path::Path::new(&cookies_db).exists() {
-                    std::fs::copy(&cookies_db, &temp_db)?;
-
-                    match data_types::extract_chromium_cookies(&temp_db, &browser) {
-                        Ok(cookies) => {
-                            let output_file = std::path::Path::new(&output_dir).join(format!(
-                                "cookies_{}.{}",
-                                browser,
-                                if format == "netscape" { "txt" } else { &format }
-                            ));
-
-                            match format.as_str() {
-                                "netscape" => {
-                                    data_types::cookie::export_to_netscape(&cookies, &output_file)?;
-                                }
-                                "json" => {
-                                    data_types::cookie::export_to_json(&cookies, &output_file)?;
-                                }
-                                _ => {
-                                    // Simple CSV for cookies
-                                    use std::io::Write;
-                                    let mut file = std::fs::File::create(&output_file)?;
-                                    writeln!(
-                                        file,
-                                        "host,name,value,path,expires,secure,http_only"
-                                    )?;
-                                    for c in &cookies {
-                                        writeln!(
-                                            file,
-                                            "\"{}\",\"{}\",\"{}\",\"{}\",{},{},{}",
-                                            c.host,
-                                            c.name,
-                                            c.value.replace('"', "\"\""),
-                                            c.path,
-                                            c.expires,
-                                            c.is_secure,
-                                            c.is_http_only
-                                        )?;
-                                    }
-                                }
-                            }
-
-                            info!(
-                                "   ✅ {} cookies exported to {}",
-                                cookies.len(),
-                                output_file.display()
-                            );
-                        }
-                        Err(e) => warn!("   ⚠️ Failed to export cookies: {}", e),
-                    }
-
-                    if let Err(e) = std::fs::remove_file(&temp_db) {
-                        tracing::debug!("清理临时数据库拷贝 '{}' 失败: {}", temp_db.display(), e);
-                    }
-                } else {
-                    warn!("   ⚠️ Cookies database not found");
-                }
-            }
-
-            if export_downloads {
-                info!("📥 Exporting download history...");
-                let history_db = format!("{db_base}/History");
-                let temp_db = temp_dir.path().join("History");
-
-                if std::path::Path::new(&history_db).exists() {
-                    std::fs::copy(&history_db, &temp_db)?;
-
-                    match data_types::extract_chromium_downloads(&temp_db, &browser) {
-                        Ok(downloads) => {
-                            let output_file = std::path::Path::new(&output_dir)
-                                .join(format!("downloads_{browser}.{format}"));
-
-                            data_types::download::export_to_csv(&downloads, &output_file)?;
-
-                            info!(
-                                "   ✅ {} downloads exported to {}",
-                                downloads.len(),
-                                output_file.display()
-                            );
-                        }
-                        Err(e) => warn!("   ⚠️ Failed to export downloads: {}", e),
-                    }
-
-                    if let Err(e) = std::fs::remove_file(&temp_db) {
-                        tracing::debug!("清理临时数据库拷贝 '{}' 失败: {}", temp_db.display(), e);
-                    }
-                } else {
-                    warn!("   ⚠️ History database not found");
-                }
-            }
-
-            info!("");
-            info!("✅ Export complete: {}", output_dir);
-        }
-
-        Commands::Pipeline {
-            output_dir,
-            browsers,
-            include,
-            proxy,
-            limit,
-            concurrency,
-            timeout,
-        } => {
-            let expanded_out_dir = expand_path(&output_dir);
-            std::fs::create_dir_all(&expanded_out_dir)?;
-
-            info!("🚀 Running Bookmark Processing Pipeline");
-            info!("   Output Directory: {}", expanded_out_dir);
-
-            // Step 1: Export
-            let export_file = format!("{expanded_out_dir}/01_exported.html");
-            let mut extra_bookmarks = Vec::new();
-            for inc_path in &include {
-                let expanded_inc = expand_path(inc_path);
-                match sync::import_bookmarks_from_source(&expanded_inc) {
-                    Ok(imported) => {
-                        info!(
-                            "   📥 Included {} bookmarks from {}",
-                            imported.len(),
-                            expanded_inc
-                        );
-                        extra_bookmarks.extend(imported);
-                    }
-                    Err(e) => {
-                        error!(
-                            "❌ Pipeline: 无法从外部数据源 '{}' 导入书签: {}",
-                            expanded_inc, e
-                        );
-                        return Err(
-                            e.context(format!("Pipeline 从数据源 '{expanded_inc}' 导入书签失败"))
-                        );
-                    }
-                }
-            }
-
-            let export_cfg = sync::ExportConfig {
-                merge: true,
-                deduplicate: true,
-                clean_empty: true,
-                verbose: true,
-                folder_filter: None,
-                flat: true,
-                wrap_folder: Some("📁镜像文件夹".to_string()),
-                no_wrap: false,
-                all_profiles: true,
-                exclude_onion: true,
-            };
-
-            let engine = SyncEngine::new()?;
-            let exported_count = engine
-                .export_to_html_with_extra(
-                    Some(&browsers),
-                    &export_file,
-                    &export_cfg,
-                    extra_bookmarks,
-                )
-                .await?;
-            info!("   ✅ Step 1: Exported {} bookmarks", exported_count);
-
-            // Step 2: Check the exported copy without changing its structure.
-            let results_dir = format!("{expanded_out_dir}/03_check_results");
-            std::fs::create_dir_all(&results_dir)?;
-
-            let checker = url_checker::UrlChecker::new(url_checker::CheckerConfig {
-                proxy_url: proxy,
-                timeout_secs: timeout,
-                concurrency,
-                retry_count: 1,
-            })?;
-
-            if let Ok(imported_org) = sync::import_bookmarks_from_html(&export_file) {
-                let urls = url_checker::collect_urls_from_bookmarks(&imported_org);
-                let mut unique_urls: Vec<String> = urls
-                    .into_iter()
-                    .collect::<std::collections::HashSet<_>>()
-                    .into_iter()
-                    .collect();
-                if limit > 0 && unique_urls.len() > limit {
-                    unique_urls.truncate(limit);
-                }
-
-                let results = checker.check_batch(unique_urls, |_, _, _| {}).await;
-
-                let valid_urls: std::collections::HashSet<String> = results
-                    .iter()
-                    .filter(|r| r.status == url_checker::ValidationStatus::Valid)
-                    .map(|r| r.url.clone())
-                    .collect();
-                let invalid_urls: std::collections::HashSet<String> = results
-                    .iter()
-                    .filter(|r| r.status == url_checker::ValidationStatus::Invalid)
-                    .map(|r| r.url.clone())
-                    .collect();
-                let uncertain_urls: std::collections::HashSet<String> = results
-                    .iter()
-                    .filter(|r| r.status == url_checker::ValidationStatus::Uncertain)
-                    .map(|r| r.url.clone())
-                    .collect();
-                let skipped_urls: std::collections::HashSet<String> = results
-                    .iter()
-                    .filter(|r| r.status == url_checker::ValidationStatus::Skipped)
-                    .map(|r| r.url.clone())
-                    .collect();
-
-                let valid_bms =
-                    url_checker::extract_by_status_preserve_structure(&imported_org, &valid_urls);
-                let invalid_bms =
-                    url_checker::extract_by_status_preserve_structure(&imported_org, &invalid_urls);
-                let uncertain_bms = url_checker::extract_by_status_preserve_structure(
-                    &imported_org,
-                    &uncertain_urls,
-                );
-                let skipped_bms =
-                    url_checker::extract_by_status_preserve_structure(&imported_org, &skipped_urls);
-
-                if let Err(e) =
-                    sync::export_bookmarks_to_html(&valid_bms, &format!("{results_dir}/valid.html"))
-                {
-                    tracing::error!("导出有效书签结果 (valid.html) 失败: {}", e);
-                }
-                if let Err(e) = sync::export_bookmarks_to_html(
-                    &invalid_bms,
-                    &format!("{results_dir}/invalid.html"),
-                ) {
-                    tracing::error!("导出无效书签结果 (invalid.html) 失败: {}", e);
-                }
-                if let Err(e) = sync::export_bookmarks_to_html(
-                    &uncertain_bms,
-                    &format!("{results_dir}/uncertain.html"),
-                ) {
-                    tracing::error!("导出不确定状态书签结果 (uncertain.html) 失败: {}", e);
-                }
-                if let Err(e) = sync::export_bookmarks_to_html(
-                    &skipped_bms,
-                    &format!("{results_dir}/skipped.html"),
-                ) {
-                    tracing::error!("导出跳过校验书签结果 (skipped.html) 失败: {}", e);
-                }
-            }
-
-            // Step 3: Merge check results
-            let final_file = format!("{expanded_out_dir}/FINAL_VALID.html");
-            sync::merge_check_result_files(&results_dir, &final_file)?;
-            info!("   ✅ Step 4: Final results saved to {}", final_file);
-        }
-
         Commands::MergeResults { dir, output } => {
             let expanded_dir = expand_path(&dir);
             let expanded_output = expand_path(&output);
             sync::merge_check_result_files(&expanded_dir, &expanded_output)?;
         }
 
-        Commands::WaterfoxCleanup { output } => {
-            let expanded_output = expand_path(&output);
-            let engine = SyncEngine::new()?;
-            let config = sync::ExportConfig {
-                merge: true,
-                deduplicate: true,
-                clean_empty: true,
-                verbose: true,
-                folder_filter: None,
-                flat: true,
-                wrap_folder: Some("📁镜像文件夹".to_string()),
-                no_wrap: false,
-                all_profiles: true,
-                exclude_onion: true,
-            };
-            engine
-                .export_to_html_with_extra(Some("waterfox"), &expanded_output, &config, vec![])
-                .await?;
-            info!("✅ Waterfox cleanup export complete: {}", expanded_output);
-        }
-
-        Commands::Gui { port } => {
-            gui::start_gui(port).await?;
-        }
+        Commands::Retired { .. } => return retired::refuse(),
     }
 
     Ok(())
@@ -2830,20 +2292,24 @@ fn load_dns_policy(path: Option<&str>) -> Result<DnsPolicy> {
     )
 }
 
+fn report_dir(export_dir: Option<&str>, scope: ProbeScope) -> Option<std::path::PathBuf> {
+    export_dir.map(|dir| {
+        std::path::PathBuf::from(expand_path(dir)).join(match scope {
+            ProbeScope::Site => "site",
+            ProbeScope::Content => "content",
+        })
+    })
+}
+
 fn scoped_export_dir(
     export_dir: Option<&str>,
     scope: ProbeScope,
 ) -> Result<Option<std::path::PathBuf>> {
-    export_dir
-        .map(|dir| {
-            let path = std::path::PathBuf::from(expand_path(dir)).join(match scope {
-                ProbeScope::Site => "site",
-                ProbeScope::Content => "content",
-            });
-            std::fs::create_dir_all(&path)?;
-            Ok(path)
-        })
-        .transpose()
+    let dir = report_dir(export_dir, scope);
+    if let Some(path) = &dir {
+        std::fs::create_dir_all(path)?;
+    }
+    Ok(dir)
 }
 
 fn write_probe_plan_artifact(
@@ -2889,10 +2355,7 @@ fn write_probe_plan_artifact(
         },
     });
     let bytes = serde_json::to_vec_pretty(&artifact)?;
-    browser_utils::atomic_write_file(
-        &std::path::Path::new(&export_dir).join("probe-plan.json"),
-        &bytes,
-    )?;
+    browser_utils::atomic_write_file(&std::path::Path::new(&export_dir).join(PROBE_PLAN), &bytes)?;
     Ok(())
 }
 
@@ -2901,9 +2364,8 @@ mod cli_tests {
     use super::SyncFlags;
     use super::{
         apply_content_site_gate, bounded_health_concurrency, build_probe_plan, content_site_key,
-        is_disabled_non_core_command, parse_probe_scope, probe_targets_from_plan,
-        read_update_input, validate_export_options, BookmarkTargetInput, CheckStatusGuard, Cli,
-        Commands, ProbeScope,
+        parse_probe_scope, probe_targets_from_plan, read_update_input, validate_export_options,
+        BookmarkTargetInput, CheckStatusGuard, Cli, Commands, ProbeScope,
     };
     use clap::Parser;
     use std::collections::HashSet;
@@ -2922,11 +2384,18 @@ mod cli_tests {
     }
 
     #[test]
-    fn sensitive_and_gui_legacy_commands_are_disabled() {
+    fn web_dashboard_and_its_aliases_are_not_cli_commands() {
+        for name in ["gui", "ui", "dashboard"] {
+            assert!(matches!(Cli::try_parse_from(["bsync", name]),
+                Err(error) if error.kind() == clap::error::ErrorKind::InvalidSubcommand));
+        }
+    }
+
+    #[test]
+    fn sensitive_legacy_commands_are_disabled() {
         for args in [
             &["bsync", "history"][..],
             &["bsync", "export-data"][..],
-            &["bsync", "gui"][..],
             &[
                 "bsync",
                 "organize",
@@ -2939,7 +2408,7 @@ mod cli_tests {
             &["bsync", "waterfox-cleanup"][..],
         ] {
             let cli = Cli::try_parse_from(args).unwrap();
-            assert!(is_disabled_non_core_command(&cli.command));
+            assert!(matches!(cli.command, Commands::Retired { .. }));
         }
     }
 

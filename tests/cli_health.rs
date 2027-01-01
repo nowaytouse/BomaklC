@@ -1,6 +1,5 @@
 use std::{
     error::Error,
-    io,
     process::{ExitStatus, Stdio},
     time::Duration,
 };
@@ -145,6 +144,8 @@ async fn retry_with_no_matching_rows_succeeds_without_probing() -> Result<(), Bo
 #[cfg(unix)]
 #[tokio::test]
 async fn monitor_waiting_for_missing_database_exits_on_sigterm() -> Result<(), Box<dyn Error>> {
+    use std::io;
+
     use tokio::io::{AsyncBufReadExt, BufReader};
 
     let temp = tempfile::tempdir()?;

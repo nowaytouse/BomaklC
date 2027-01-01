@@ -41,9 +41,69 @@ pub struct HealthRunSummaryReport {
     pub extreme_confirmed_dead_urls: Vec<String>,
 }
 
+const CATEGORY_REPORTS: [(HealthVerdict, &str, &str); 8] = [
+    (HealthVerdict::Live, "live.html", "Live Bookmarks"),
+    (
+        HealthVerdict::Recovered,
+        "recovered.html",
+        "Recovered Bookmarks",
+    ),
+    (
+        HealthVerdict::Protected,
+        "protected.html",
+        "Protected / WAF Bookmarks",
+    ),
+    (
+        HealthVerdict::TemporaryFailure,
+        "temporary-failure.html",
+        "Temporary Failure Bookmarks",
+    ),
+    // Keep both historical filenames for probable failures.
+    (
+        HealthVerdict::ProbableDead,
+        "probably-dead.html",
+        "Probable Dead Bookmarks",
+    ),
+    (
+        HealthVerdict::ProbableDead,
+        "probable-dead.html",
+        "Probable Dead Bookmarks",
+    ),
+    (
+        HealthVerdict::ConfirmedDead,
+        "confirmed-dead.html",
+        "Confirmed Dead Bookmarks",
+    ),
+    (
+        HealthVerdict::NeedsReview,
+        "needs-review.html",
+        "Needs Review Bookmarks",
+    ),
+];
+const SUMMARY: &str = "health-summary.json";
+const REPORT: &str = "health-report.html";
+const OBSERVATIONS: &str = "health-observations.csv";
+const PROVENANCE: &str = "health-provenance.json";
+const MANIFEST: &str = "health-run-manifest.json";
+
+fn scoped_names(scope: &str) -> [String; 5] {
+    [SUMMARY, "health.json", REPORT, OBSERVATIONS, PROVENANCE].map(|name| format!("{scope}-{name}"))
+}
+
 pub struct ReportExporter;
 
 impl ReportExporter {
+    pub const DEFAULT_DIR: &'static str = "./bookmark-health-run";
+
+    /// Every file a stage can replace, including compatibility aliases.
+    pub fn output_names(scope: ProbeScope) -> impl Iterator<Item = String> {
+        CATEGORY_REPORTS
+            .iter()
+            .map(|(_, name, _)| (*name).to_owned())
+            .chain([SUMMARY, REPORT, OBSERVATIONS, PROVENANCE, MANIFEST].map(str::to_owned))
+            .chain(scoped_names(scope_name(scope)))
+    }
+
     fn is_strong_structured_content_missing(observation: &BackendObservation) -> bool {
         if observation.error_kind.as_deref() != Some("ContentMissing")
             || !observation
@@ -145,90 +205,24 @@ impl ReportExporter {
                 .push((bm_id, url, obs));
         }
 
-        // Export individual category HTMLs
-        Self::write_category_html(
-            dir.join("live.html"),
-            "Live Bookmarks",
-            categorized.get(&HealthVerdict::Live).unwrap_or(&vec![]),
-        )?;
-        Self::write_category_html(
-            dir.join("recovered.html"),
-            "Recovered Bookmarks",
-            categorized
-                .get(&HealthVerdict::Recovered)
-                .unwrap_or(&vec![]),
-        )?;
-        Self::write_category_html(
-            dir.join("protected.html"),
-            "Protected / WAF Bookmarks",
-            categorized
-                .get(&HealthVerdict::Protected)
-                .unwrap_or(&vec![]),
-        )?;
-        Self::write_category_html(
-            dir.join("temporary-failure.html"),
-            "Temporary Failure Bookmarks",
-            categorized
-                .get(&HealthVerdict::TemporaryFailure)
-                .unwrap_or(&vec![]),
-        )?;
-        Self::write_category_html(
-            dir.join("probably-dead.html"),
-            "Probable Dead Bookmarks",
-            categorized
-                .get(&HealthVerdict::ProbableDead)
-                .unwrap_or(&vec![]),
-        )?;
-        // Keep the historical misspelling as a compatibility alias.
-        Self::write_category_html(
-            dir.join("probable-dead.html"),
-            "Probable Dead Bookmarks",
-            categorized
-                .get(&HealthVerdict::ProbableDead)
-                .unwrap_or(&vec![]),
-        )?;
-        Self::write_category_html(
-            dir.join("confirmed-dead.html"),
-            "Confirmed Dead Bookmarks",
-            categorized
-                .get(&HealthVerdict::ConfirmedDead)
-                .unwrap_or(&vec![]),
-        )?;
-        Self::write_category_html(
-            dir.join("needs-review.html"),
-            "Needs Review Bookmarks",
-            categorized
-                .get(&HealthVerdict::NeedsReview)
-                .unwrap_or(&vec![]),
-        )?;
+        for (verdict, name, title) in CATEGORY_REPORTS {
+            let items = categorized.get(&verdict).map_or(&[][..], Vec::as_slice);
+            Self::write_category_html(dir.join(name), title, items)?;
+        }
 
-        // Export main health-report.html
-        Self::write_main_report_html(dir.join("health-report.html"), &summary)?;
-
-        // Export health-summary.json
-        let json_data = serde_json::to_string_pretty(&summary)?;
-        write_atomic(dir.join("health-summary.json"), json_data.as_bytes())?;
-        write_atomic(
-            dir.join(format!("{}-health-summary.json", summary.probe_scope)),
-            json_data.as_bytes(),
-        )?;
-        // Preserve the previous scope JSON filename for consumers that already use it.
-        write_atomic(
-            dir.join(format!("{}-health.json", summary.probe_scope)),
-            json_data.as_bytes(),
-        )?;
-
-        let scope_summary = format!("{}-health-summary.json", summary.probe_scope);
-        let legacy_scope_summary = format!("{}-health.json", summary.probe_scope);
-        let scope_observations = format!("{}-health-observations.csv", summary.probe_scope);
-        let scope_report = format!("{}-health-report.html", summary.probe_scope);
+        let [scope_summary, legacy_scope_summary, scope_report, scope_observations, scope_provenance] =
+            scoped_names(&summary.probe_scope);
+        Self::write_main_report_html(dir.join(REPORT), &summary)?;
+        let json_data = serde_json::to_vec_pretty(&summary)?;
+        for name in [SUMMARY, &scope_summary, &legacy_scope_summary] {
+            write_atomic(dir.join(name), &json_data)?;
+        }
         Self::write_main_report_html(dir.join(&scope_report), &summary)?;
         Self::write_csv_observations(dir.join(&scope_observations), results)?;
-        Self::write_csv_observations(dir.join("health-observations.csv"), results)?;
+        Self::write_csv_observations(dir.join(OBSERVATIONS), results)?;
         if let Some(counts) = &summary.provenance {
             provenance::write(dir, run_id, &summary.probe_scope, counts, results)?;
         }
-        let scope_provenance = format!("{}-health-provenance.json", summary.probe_scope);
 
         let manifest = serde_json::json!({
             "schema_version": "health-run-manifest-v1",
@@ -243,21 +237,21 @@ impl ReportExporter {
             "deleted_count": 0,
             "quarantine_count": 0,
             "artifacts": [
-                "health-summary.json",
+                SUMMARY,
                 scope_summary,
                 legacy_scope_summary,
-                "health-report.html",
+                REPORT,
                 scope_report,
-                "health-observations.csv",
+                OBSERVATIONS,
                 scope_observations,
-                "health-provenance.json",
+                PROVENANCE,
                 scope_provenance,
                 "probably-dead.html",
                 "probable-dead.html"
             ]
         });
         write_atomic(
-            dir.join("health-run-manifest.json"),
+            dir.join(MANIFEST),
             serde_json::to_string_pretty(&manifest)?.as_bytes(),
         )?;
 
@@ -548,6 +542,22 @@ mod tests {
             true
         )
         .is_ok());
+    }
+
+    #[test]
+    fn preflight_names_match_every_exported_file() -> io::Result<()> {
+        for scope in [ProbeScope::Site, ProbeScope::Content] {
+            let dir = tempfile::tempdir()?;
+            ReportExporter::export_all_for_scope(dir.path(), "fixture", 0.5, scope, false, &[])?;
+            let mut actual = std::fs::read_dir(dir.path())?
+                .map(|entry| entry.map(|file| file.file_name().to_string_lossy().into_owned()))
+                .collect::<io::Result<Vec<_>>>()?;
+            let mut expected: Vec<_> = ReportExporter::output_names(scope).collect();
+            actual.sort();
+            expected.sort();
+            assert_eq!(actual, expected);
+        }
+        Ok(())
     }
 
     #[test]

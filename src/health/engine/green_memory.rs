@@ -122,7 +122,7 @@ impl GreenMemory {
         } else {
             ensure!(
                 tx.pragma_query_value(None, "application_id", |r| r.get::<_, i32>(0))? == APP_ID,
-                "Not a Bookmark Cleaner green-memory database"
+                "Not a BomaklC green-memory database"
             );
         }
         // Expiry never slides on reading. This write also takes the exclusive writer

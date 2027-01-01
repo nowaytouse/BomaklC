@@ -13,6 +13,8 @@
     )
 )]
 
+#[cfg(feature = "gpui-ui")]
+pub mod bomaklc_ui;
 pub mod browser_utils;
 pub mod browsers;
 pub mod chromium_sync;
@@ -24,24 +26,21 @@ pub mod db_safety;
 pub mod enhanced_rules;
 pub mod firefox_sync;
 pub mod firefox_sync_api;
-pub mod gui;
 pub mod hackbrowserdata;
 pub mod health;
-#[cfg(feature = "native-gui")]
-pub(crate) mod native_brand;
-#[cfg(feature = "native-gui")]
+#[cfg(feature = "gpui-ui")]
 pub mod native_groups;
-#[cfg(feature = "native-gui")]
+#[cfg(feature = "gpui-ui")]
 pub mod native_history;
-#[cfg(feature = "native-gui")]
+#[cfg(feature = "gpui-ui")]
 pub mod native_preferences;
-#[cfg(feature = "native-gui")]
-pub mod native_review;
-#[cfg(feature = "native-gui")]
+#[cfg(feature = "gpui-ui")]
 pub mod native_scan;
-#[cfg(feature = "native-gui")]
+#[cfg(feature = "gpui-ui")]
 pub mod native_sources;
 pub mod scheduler;
+#[cfg(feature = "gpui-ui")]
+pub mod source_cleanup;
 pub mod sync;
 pub mod sync_flags;
 pub mod url_checker;

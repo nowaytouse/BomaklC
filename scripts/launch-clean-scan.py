@@ -17,6 +17,7 @@ import signal
 import socket
 import subprocess
 import sys
+import tempfile
 from datetime import datetime, timezone
 from urllib.parse import urlsplit
 
@@ -34,9 +35,19 @@ def digest(path):
 
 
 def write_new(path, value):
-    with path.open("x", encoding="utf-8") as output:
-        json.dump(value, output, indent=2)
-        output.write("\n")
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
+                                         prefix=f".{path.name}.", delete=False) as output:
+            temporary = Path(output.name)
+            json.dump(value, output, indent=2)
+            output.write("\n")
+            output.flush()
+            os.fsync(output.fileno())
+        os.link(temporary, path)
+    finally:
+        if temporary is not None:
+            temporary.unlink()
 
 
 def write_atomic(path, value):
@@ -61,11 +72,13 @@ def paths(batch):
     }
 
 
-def command(files, proxy, timeout=10, dns_policy=None, remember_green=False):
+def command(files, proxy, timeout=10, dns_policy=None, remember_green=False, scheduling="conservative"):
+    if scheduling not in ("conservative", "extra_gentle"):
+        raise RuntimeError("invalid scan scheduling")
     result = [
         str(files["binary"]), "--log-file", str(files["log"]), "check",
         "--file", str(files["input"]), "--slow", "--scope", "content",
-        "--concurrency", "2", "--timeout", str(timeout), "--secondary", "curl",
+        "--concurrency", "1" if scheduling == "extra_gentle" else "2", "--timeout", str(timeout), "--secondary", "curl",
         "--limit", "0", "--history-db", str(files["db"]),
         "--export-dir", str(files["health"]),
     ]
@@ -99,11 +112,17 @@ def validate_proxy(proxy):
             or not parsed.port or parsed.username or parsed.password or parsed.path not in ("", "/")
             or parsed.query or parsed.fragment):
         raise RuntimeError("proxy must be a local HTTP proxy URL")
-    with socket.create_connection((parsed.hostname, parsed.port), timeout=2):
-        pass
+    try:
+        with socket.create_connection((parsed.hostname, parsed.port), timeout=2):
+            pass
+    except OSError as error:
+        raise RuntimeError(f"Local proxy {parsed.hostname}:{parsed.port} is unreachable. "
+                           "Start your proxy or explicitly choose Direct in Network settings.") from error
 
 
 def validate_network(files, request):
+    if request.get("scheduling", "conservative") not in ("conservative", "extra_gentle"):
+        raise RuntimeError("invalid scan scheduling")
     timeout = request.get("timeout_secs", 10)
     if not isinstance(timeout, int) or isinstance(timeout, bool) or not 5 <= timeout <= 60:
         raise RuntimeError("request timeout must be between 5 and 60 seconds")
@@ -139,10 +158,10 @@ def validate_network(files, request):
         raise RuntimeError("DNS confirmation requires two distinct resolver providers")
 
 
-def network_request(files, proxy, timeout=10, dns_policy=None, dns_policy_hash=None):
+def network_request(files, proxy, timeout=10, dns_policy=None, dns_policy_hash=None, scheduling="conservative"):
     if dns_policy is None and dns_policy_hash is not None:
         raise RuntimeError("DNS policy hash requires a policy file")
-    result = {"proxy": proxy, "timeout_secs": timeout,
+    result = {"proxy": proxy, "timeout_secs": timeout, "scheduling": scheduling,
               "dns_policy": str(Path(dns_policy).absolute()) if dns_policy is not None else None,
               "dns_policy_sha256": dns_policy_hash}
     if dns_policy is not None and dns_policy_hash is None:
@@ -153,7 +172,7 @@ def network_request(files, proxy, timeout=10, dns_policy=None, dns_policy_hash=N
 
 def competing_scans():
     result = subprocess.run(["ps", "-axo", "pid=,command="], capture_output=True,
-                            text=True, check=True)
+                            encoding="utf-8", errors="replace", check=True)
     found = []
     for line in result.stdout.splitlines():
         match = re.match(r"\s*(\d+)\s+(.+)", line)
@@ -186,10 +205,11 @@ def worker(batch):
                 "deadline_at": None, "baseline_actual_requests": 0,
                 "baseline_saved_targets": 0,
                 "submitted_at": request["submitted_at"], "started_at": stamp(),
-                "command": command(files, request["proxy"], request.get("timeout_secs", 10), request.get("dns_policy"), request.get("remember_green", False)),
+                "command": None,
                 "binary_sha256": request["binary"], "input_sha256": request["input"],
                 "network": {"route": "direct" if request["proxy"] is None else "local_http_proxy",
                             "proxy": request["proxy"], "timeout_secs": request.get("timeout_secs", 10),
+                            "scheduling": request.get("scheduling", "conservative"),
                             "dns_policy": request.get("dns_policy"),
                             "dns_policy_sha256": request.get("dns_policy_sha256")},
                 "launch_label": label}
@@ -220,6 +240,7 @@ def worker(batch):
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             validate_files(files, request)
             validate_network(files, request)
+            manifest["command"] = command(files, request["proxy"], request.get("timeout_secs", 10), request.get("dns_policy"), request.get("remember_green", False), request.get("scheduling", "conservative"))
             others = competing_scans()
             if others:
                 raise RuntimeError(f"existing bsync check process(es): {others}")
@@ -241,7 +262,7 @@ def worker(batch):
     finally:
         if child and child.poll() is None:
             exit_code = child.wait()
-        write_new(files["receipt"], {"process_exit_code": exit_code,
+        write_atomic(files["receipt"], {"process_exit_code": exit_code,
                                      "recorded_at": stamp(), "child_pid": child.pid if child else None,
                                      "termination_signal": termination_signal})
         signal.signal(signal.SIGTERM, old_sigterm)
@@ -250,7 +271,7 @@ def worker(batch):
     return exit_code
 
 
-def launch(batch, binary_hash, input_hash, proxy, timeout=10, dns_policy=None, dns_policy_hash=None, remember_green=False):
+def launch(batch, binary_hash, input_hash, proxy, timeout=10, dns_policy=None, dns_policy_hash=None, remember_green=False, scheduling="conservative"):
     if not batch.is_dir() or batch.is_symlink():
         raise RuntimeError("batch must be an existing ordinary directory")
     files = paths(batch)
@@ -258,7 +279,7 @@ def launch(batch, binary_hash, input_hash, proxy, timeout=10, dns_policy=None, d
     validate_files(files, expected)
     if files["health"].exists() or files["manifest"].exists():
         raise RuntimeError("batch already used")
-    network = network_request(files, proxy, timeout, dns_policy, dns_policy_hash)
+    network = network_request(files, proxy, timeout, dns_policy, dns_policy_hash, scheduling)
     label = label_for(batch)
     request = {**expected, **network, "label": label, "submitted_at": stamp(), "remember_green": remember_green}
     write_new(files["request"], request)
@@ -270,14 +291,14 @@ def launch(batch, binary_hash, input_hash, proxy, timeout=10, dns_policy=None, d
     print(json.dumps({"batch": str(batch), "label": label, "manifest": str(files["manifest"])}))
 
 
-def verify_only(batch, binary_hash, input_hash, proxy, timeout=10, dns_policy=None, dns_policy_hash=None):
+def verify_only(batch, binary_hash, input_hash, proxy, timeout=10, dns_policy=None, dns_policy_hash=None, scheduling="conservative"):
     if not batch.is_dir() or batch.is_symlink():
         raise RuntimeError("batch must be an existing ordinary directory")
     files = paths(batch)
     validate_files(files, {"binary": binary_hash, "input": input_hash})
     if files["health"].exists() or files["request"].exists() or files["manifest"].exists():
         raise RuntimeError("batch already used")
-    network_request(files, proxy, timeout, dns_policy, dns_policy_hash)
+    network_request(files, proxy, timeout, dns_policy, dns_policy_hash, scheduling)
     others = competing_scans()
     if others:
         raise RuntimeError(f"existing bsync check process(es): {others}")
@@ -296,6 +317,7 @@ def main():
     route.add_argument("--proxy", default="http://127.0.0.1:6152")
     route.add_argument("--direct", action="store_true")
     parser.add_argument("--timeout", type=int, default=10)
+    parser.add_argument("--scheduling", choices=("conservative", "extra_gentle"), default="conservative")
     parser.add_argument("--remember-green", action="store_true", help="Reuse only recent successful checks across batches")
     parser.add_argument("--dns-policy", type=Path)
     parser.add_argument("--dns-policy-sha256")
@@ -309,10 +331,10 @@ def main():
         proxy = None if args.direct else args.proxy
         if args.verify_only:
             verify_only(batch, args.binary_sha256, args.input_sha256, proxy,
-                        args.timeout, args.dns_policy, args.dns_policy_sha256)
+                        args.timeout, args.dns_policy, args.dns_policy_sha256, args.scheduling)
         else:
             launch(batch, args.binary_sha256, args.input_sha256, proxy,
-                   args.timeout, args.dns_policy, args.dns_policy_sha256, args.remember_green)
+                   args.timeout, args.dns_policy, args.dns_policy_sha256, args.remember_green, args.scheduling)
         return 0
     except Exception as error:
         print(f"scan launch refused: {error}", file=sys.stderr)

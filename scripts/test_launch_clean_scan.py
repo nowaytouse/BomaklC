@@ -24,6 +24,29 @@ class FakeChild:
 
 
 class LaunchTest(unittest.TestCase):
+    def test_unreachable_proxy_explains_how_to_recover_and_never_falls_back(self):
+        with patch.object(scan.socket, "create_connection", side_effect=ConnectionRefusedError) as connect:
+            with self.assertRaisesRegex(RuntimeError, r"127\.0\.0\.1:6152.*choose Direct"):
+                scan.validate_proxy("http://127.0.0.1:6152")
+            connect.assert_called_once_with(("127.0.0.1", 6152), timeout=2)
+
+    def test_write_new_publishes_complete_json_exclusively(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            target = Path(temporary) / "manifest.json"
+            original_dump = scan.json.dump
+
+            def check_visibility(value, output, **kwargs):
+                self.assertFalse(target.exists())
+                return original_dump(value, output, **kwargs)
+
+            with patch.object(scan.json, "dump", side_effect=check_visibility):
+                scan.write_new(target, {"status": "starting"})
+            self.assertEqual(scan.json.loads(target.read_text()), {"status": "starting"})
+            with self.assertRaises(FileExistsError):
+                scan.write_new(target, {"status": "other"})
+            self.assertEqual(scan.json.loads(target.read_text()), {"status": "starting"})
+            self.assertEqual(list(Path(temporary).iterdir()), [target])
+
     def prepare(self, batch):
         batch.mkdir()
         files = scan.paths(batch)
@@ -50,6 +73,55 @@ class LaunchTest(unittest.TestCase):
         proxy = scan.command(files, "http://localhost:6152")
         self.assertEqual(proxy[proxy.index("--proxy") + 1], "http://localhost:6152")
         self.assertEqual(proxy[proxy.index("--timeout") + 1], "10")
+        gentle = scan.command(files, None, scheduling="extra_gentle")
+        self.assertEqual(gentle[gentle.index("--concurrency") + 1], "1")
+        self.assertIn("--slow", gentle)
+        with self.assertRaisesRegex(RuntimeError, "scheduling"):
+            scan.command(files, None, scheduling="fast")
+
+    def test_scheduling_is_snapshotted_and_invalid_values_never_start(self):
+        with tempfile.TemporaryDirectory(dir=SCRIPT.parents[1]) as temporary:
+            batch = Path(temporary) / "fresh-batch"
+            files = self.prepare(batch)
+            binary_hash, input_hash = scan.digest(files["binary"]), scan.digest(files["input"])
+            with self.assertRaisesRegex(RuntimeError, "scheduling"):
+                scan.launch(batch, binary_hash, input_hash, None, scheduling="fast")
+            self.assertFalse(files["request"].exists())
+            with patch.object(scan.subprocess, "run"), contextlib.redirect_stdout(io.StringIO()):
+                scan.launch(batch, binary_hash, input_hash, None, scheduling="extra_gentle")
+            request = scan.json.loads(files["request"].read_text())
+            self.assertEqual(request["scheduling"], "extra_gentle")
+            request["scheduling"] = "fast"
+            files["request"].write_text(scan.json.dumps(request))
+            with patch.object(scan.subprocess, "Popen") as popen, patch.object(scan, "remove_service"):
+                self.assertEqual(scan.worker(batch), 1)
+            popen.assert_not_called()
+            self.assertIn("scheduling", scan.json.loads(files["manifest"].read_text())["error"])
+
+    def test_direct_verify_ignores_unrelated_non_utf8_but_still_detects_scan(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            batch = root / "batch"
+            self.prepare(batch)
+            files = scan.paths(batch)
+            ps = root / "ps"
+            args = [scan.sys.executable, "-I", "-B", str(SCRIPT.resolve()), "--verify-only",
+                    "--direct", "--batch", str(batch), "--binary-sha256", scan.digest(files["binary"]),
+                    "--input-sha256", scan.digest(files["input"])]
+            initial = set(batch.iterdir())
+            for busy in (False, True):
+                with self.subTest(busy=busy):
+                    ps.write_text("#!/bin/sh\nprintf '1234 unrelated \\377\\n'\n"
+                                  + ("echo '987654 /tmp/bsync check'\n" if busy else ""))
+                    ps.chmod(0o700)
+                    result = scan.subprocess.run(args, env={"PATH": str(root), "LC_ALL": "C"},
+                                                 capture_output=True, text=True)
+                    self.assertEqual(result.returncode, int(busy), result.stderr)
+                    if busy:
+                        self.assertIn("existing bsync check process(es): [987654]", result.stderr)
+                    else:
+                        self.assertTrue(scan.json.loads(result.stdout)["verified"])
+                    self.assertEqual(set(batch.iterdir()), initial)
 
     def test_direct_verify_is_read_only_and_does_not_test_a_proxy(self):
         with tempfile.TemporaryDirectory(dir=SCRIPT.parents[1]) as temporary:
@@ -83,7 +155,7 @@ class LaunchTest(unittest.TestCase):
             with patch.object(scan.subprocess, "run"):
                 with contextlib.redirect_stdout(io.StringIO()):
                     scan.launch(batch, scan.digest(files["binary"]), scan.digest(files["input"]),
-                                None, 30, files["dns_policy"], dns_hash, remember_green=True)
+                                None, 30, files["dns_policy"], dns_hash, remember_green=True, scheduling="extra_gentle")
             request = scan.json.loads(files["request"].read_text())
             self.assertEqual(request["dns_policy_sha256"], dns_hash)
             with patch.object(scan, "validate_proxy") as proxy, patch.object(scan, "competing_scans", return_value=[]), \
@@ -95,11 +167,14 @@ class LaunchTest(unittest.TestCase):
             self.assertEqual(executed[executed.index("--green-memory") + 1], str(batch.parent / "green-memory-v1.sqlite"))
             self.assertEqual(executed[executed.index("--history-db") + 1], str(files["db"]))
             self.assertEqual(executed[executed.index("--timeout") + 1], "30")
+            self.assertEqual(executed[executed.index("--concurrency") + 1], "1")
+            self.assertIn("--slow", executed)
             self.assertNotIn("--proxy", executed)
             manifest = scan.json.loads(files["manifest"].read_text())
             self.assertEqual(manifest["network"]["dns_policy_sha256"], dns_hash)
             self.assertEqual(manifest["network"]["route"], "direct")
             self.assertEqual(manifest["network"]["timeout_secs"], 30)
+            self.assertEqual(manifest["network"]["scheduling"], "extra_gentle")
             self.assertIsNone(manifest["deadline_at"])
 
     def test_changed_dns_policy_never_starts_child(self):
@@ -175,6 +250,26 @@ class LaunchTest(unittest.TestCase):
             popen.assert_called_once()
             self.assertEqual(scan.json.loads(files["receipt"].read_text())["process_exit_code"], 7)
             self.assertEqual(scan.json.loads(files["manifest"].read_text())["status"], "failed")
+
+    def test_receipt_is_not_visible_until_json_is_complete(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            batch = Path(temporary) / "fresh-batch"
+            files = self.prepare(batch)
+            with patch.object(scan.subprocess, "run"), contextlib.redirect_stdout(io.StringIO()):
+                scan.launch(batch, scan.digest(files["binary"]), scan.digest(files["input"]), None)
+            original_dump = scan.json.dump
+
+            def check_visibility(value, output, **kwargs):
+                if "recorded_at" in value:
+                    self.assertFalse(files["receipt"].exists())
+                return original_dump(value, output, **kwargs)
+
+            with patch.object(scan.json, "dump", side_effect=check_visibility), \
+                    patch.object(scan, "competing_scans", return_value=[]), \
+                    patch.object(scan.subprocess, "Popen", return_value=FakeChild()), \
+                    patch.object(scan, "remove_service"):
+                self.assertEqual(scan.worker(batch), 7)
+            self.assertEqual(scan.json.loads(files["receipt"].read_text())["process_exit_code"], 7)
 
     def test_changed_input_never_starts_child(self):
         with tempfile.TemporaryDirectory(dir=SCRIPT.parents[1]) as temporary:

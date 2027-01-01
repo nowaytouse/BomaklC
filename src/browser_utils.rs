@@ -84,6 +84,16 @@ fn ensure_file_unchanged(path: &Path, expected: &FileFingerprint) -> Result<()> 
     Ok(())
 }
 
+/// Sync a completed write without creating, truncating or changing permissions.
+pub fn sync_existing_file(path: impl AsRef<Path>) -> std::io::Result<()> {
+    // FlushFileBuffers requires a write-capable handle on Windows.
+    fs::File::options()
+        .read(true)
+        .write(cfg!(windows))
+        .open(path)?
+        .sync_all()
+}
+
 pub fn atomic_write_file(path: &Path, data: &[u8]) -> Result<()> {
     let parent = path
         .parent()
@@ -132,6 +142,25 @@ pub fn create_profile_snapshot(
     profile: &BrowserProfile,
     dest_dir: &Path,
 ) -> Result<ProfileSnapshot> {
+    create_profile_snapshot_with_targets(
+        profile,
+        dest_dir,
+        &[
+            "Bookmarks",
+            "Bookmarks.bak",
+            "places.sqlite",
+            "favicons.sqlite",
+            "Local State",
+            "Preferences",
+        ],
+    )
+}
+
+pub(crate) fn create_profile_snapshot_with_targets(
+    profile: &BrowserProfile,
+    dest_dir: &Path,
+    targets: &[&str],
+) -> Result<ProfileSnapshot> {
     let snapshot_folder_name = format!("{}_{}", profile.id.replace('/', "_"), uuid::Uuid::new_v4());
     let snapshot_dir = dest_dir.join(&snapshot_folder_name);
     fs::create_dir_all(&snapshot_dir)
@@ -153,16 +182,7 @@ pub fn create_profile_snapshot(
             }
         } else if profile.path.is_dir() {
             // Copy files like Bookmarks, places.sqlite, places.sqlite-wal, Local State, etc.
-            let targets = [
-                "Bookmarks",
-                "Bookmarks.bak",
-                "places.sqlite",
-                "favicons.sqlite",
-                "Local State",
-                "Preferences",
-            ];
-
-            for entry in targets {
+            for &entry in targets {
                 let src_file = profile.path.join(entry);
                 if src_file.exists() && src_file.is_file() {
                     let dst_file = snapshot_dir.join(entry);
@@ -256,6 +276,44 @@ pub(crate) fn file_fingerprint(path: &Path) -> Result<FileFingerprint> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn syncing_an_existing_file_preserves_bytes_and_permissions() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("backup copy");
+        assert_eq!(
+            sync_existing_file(&path).unwrap_err().kind(),
+            std::io::ErrorKind::NotFound
+        );
+        assert!(!path.exists());
+
+        let data = b"synthetic\0backup";
+        fs::write(&path, data).unwrap();
+        let before = fs::metadata(&path).unwrap().permissions();
+        sync_existing_file(&path).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), data);
+        assert_eq!(fs::metadata(&path).unwrap().permissions(), before);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn syncing_reports_a_write_sharing_conflict() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("held copy");
+        fs::write(&path, b"unchanged").unwrap();
+        let reader = fs::File::options()
+            .read(true)
+            .share_mode(1) // FILE_SHARE_READ
+            .open(&path)
+            .unwrap();
+        let error = sync_existing_file(&path).unwrap_err();
+        assert_eq!(error.raw_os_error(), Some(32)); // ERROR_SHARING_VIOLATION
+        drop(reader);
+        sync_existing_file(&path).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"unchanged");
+    }
 
     #[test]
     fn snapshots_live_firefox_database_consistently() {

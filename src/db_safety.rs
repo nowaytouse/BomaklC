@@ -1,9 +1,10 @@
 use anyhow::{anyhow, Context, Result};
 use rusqlite::Connection;
-use std::fs;
 use std::path::Path;
 use std::time::Duration;
 use tracing::{debug, error, info};
+
+use crate::browser_utils::sync_existing_file;
 
 /// 数据库安全操作包装器
 ///
@@ -125,7 +126,7 @@ pub(crate) fn restore_database_snapshot(snapshot: &Path, db_path: &Path) -> Resu
         integrity == "ok",
         "Restored database integrity check failed: {integrity}"
     );
-    fs::File::open(db_path)?.sync_all()?;
+    sync_existing_file(db_path).context("Database restored but file sync failed")?;
     Ok(())
 }
 
@@ -134,6 +135,14 @@ pub fn safe_write_transaction<F>(db_path: &Path, operation: F) -> Result<()>
 where
     F: FnOnce(&Connection) -> Result<()>,
 {
+    safe_write_and_sync(db_path, operation, |file| sync_existing_file(file))
+}
+
+fn safe_write_and_sync(
+    db_path: &Path,
+    operation: impl FnOnce(&Connection) -> Result<()>,
+    mut sync: impl FnMut(&Path) -> std::io::Result<()>,
+) -> Result<()> {
     info!("🛡️  Starting safe database transaction for {:?}", db_path);
 
     // 1. 预检查
@@ -172,7 +181,7 @@ where
         snapshot_source
             .execute("VACUUM main INTO ?1", [backup_path.to_string_lossy()])
             .context("Failed to create consistent database backup")?;
-        fs::File::open(&backup_path)?.sync_all()?;
+        sync(&backup_path).context("Failed to sync the database backup")?;
 
         operation(&source)?;
         let integrity: String = source
@@ -183,24 +192,33 @@ where
             "Database integrity check failed after modification: {integrity}"
         );
         source.execute_batch("COMMIT;")?;
-        fs::File::open(db_path)?.sync_all()?;
-        info!(
-            "✅ Database transaction committed; backup: {:?}",
-            backup_path
-        );
         Ok(())
     })();
 
-    if let Err(ref error) = result {
-        let _ = source.execute_batch("ROLLBACK;");
-        error!("❌ Operation failed; original database remains usable: {error}");
+    if let Err(error) = result {
+        if !source.is_autocommit() {
+            source
+                .execute_batch("ROLLBACK;")
+                .with_context(|| format!("Rollback failed after transaction error: {error}"))?;
+        }
+        error!("Database transaction failed: {error}");
+        return Err(error);
     }
-    result
+
+    // A flush failure after COMMIT is a durability error. Replaying the
+    // operation could duplicate an update that SQLite has already applied.
+    sync(db_path).context("Transaction committed but database sync failed")?;
+    info!(
+        "✅ Database transaction committed; backup: {:?}",
+        backup_path
+    );
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     #[test]
     fn safe_write_is_atomic_and_keeps_a_unique_backup() {
@@ -314,6 +332,54 @@ mod tests {
                 "https://before.example".to_string(),
             ]
         );
+    }
+
+    #[test]
+    fn backup_and_committed_sync_failures_have_distinct_outcomes() {
+        for after_commit in [false, true] {
+            let temp = tempfile::tempdir().unwrap();
+            let path = temp.path().join("test.sqlite");
+            Connection::open(&path)
+                .unwrap()
+                .execute_batch("CREATE TABLE entries (id INTEGER PRIMARY KEY)")
+                .unwrap();
+            let mut ran = false;
+            let mut backup = None;
+            let error = safe_write_and_sync(
+                &path,
+                |db| {
+                    ran = true;
+                    db.execute("INSERT INTO entries VALUES (1)", [])?;
+                    Ok(())
+                },
+                |file| {
+                    if file != path.as_path() {
+                        assert!(backup.replace(file.to_owned()).is_none());
+                    }
+                    if (file == path.as_path()) == after_commit {
+                        Err(std::io::Error::other("synthetic sync failure"))
+                    } else {
+                        sync_existing_file(file)
+                    }
+                },
+            )
+            .unwrap_err();
+            assert_eq!(ran, after_commit);
+            assert!(error.to_string().contains(if after_commit {
+                "Transaction committed"
+            } else {
+                "sync the database backup"
+            }));
+            assert_eq!(error.root_cause().to_string(), "synthetic sync failure");
+            let rows = |file: &Path| -> i64 {
+                Connection::open_with_flags(file, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+                    .unwrap()
+                    .query_row("SELECT count(*) FROM entries", [], |row| row.get(0))
+                    .unwrap()
+            };
+            assert_eq!(rows(&path), i64::from(after_commit));
+            assert_eq!(rows(&backup.expect("backup was synced first")), 0);
+        }
     }
 
     #[test]

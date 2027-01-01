@@ -479,6 +479,7 @@ mod tests {
     #[test]
     fn proxy_route_never_uses_local_resolution_or_no_proxy() {
         let mut command = Command::new("curl");
+        command.env("NO_PROXY", "*").env("no_proxy", "*");
         CurlCliBackend::configure_route(
             &mut command,
             Some("http://127.0.0.1:7890"),
@@ -490,12 +491,21 @@ mod tests {
             .collect();
 
         assert_eq!(args, ["--proxy", "http://127.0.0.1:7890"]);
-        assert!(command
-            .get_envs()
-            .any(|(key, value)| { key == "NO_PROXY" && value.is_none() }));
-        assert!(command
-            .get_envs()
-            .any(|(key, value)| { key == "no_proxy" && value.is_none() }));
+        // Windows stores both spellings as a single case-insensitive key.
+        assert_eq!(
+            command.get_envs().count(),
+            if cfg!(windows) { 1 } else { 2 }
+        );
+        for name in ["NO_PROXY", "no_proxy"] {
+            assert!(command.get_envs().any(|(key, value)| {
+                let matches = if cfg!(windows) {
+                    key.eq_ignore_ascii_case(std::ffi::OsStr::new(name))
+                } else {
+                    key == name
+                };
+                matches && value.is_none()
+            }));
+        }
     }
 
     #[test]

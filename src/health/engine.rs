@@ -620,7 +620,7 @@ impl HealthEngine {
             .options
             .output_dir
             .clone()
-            .unwrap_or_else(|| PathBuf::from("./bookmark-health-run"));
+            .unwrap_or_else(|| PathBuf::from(ReportExporter::DEFAULT_DIR));
 
         let report = ReportExporter::export_all_for_scope(
             out_dir,

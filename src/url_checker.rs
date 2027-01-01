@@ -812,7 +812,7 @@ impl UrlChecker {
 
         // 创建代理客户端（如果配置了代理，代理自带 DNS，不注入 DoH）
         let proxy_client = if let Some(ref proxy_url) = config.proxy_url {
-            info!("🌐 配置代理: {}", proxy_url);
+            info!("🌐 已配置代理");
             let proxy = reqwest::Proxy::all(proxy_url)?;
             Some(
                 Client::builder()

@@ -411,12 +411,18 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("pages.sqlite");
         let db = HealthDatabase::open(&path).unwrap();
-        for index in 0..14 {
+        for index in 0..15 {
             let scan_id = format!("scan-{index:02}");
             let context = probe_context(&scan_id);
             let bookmark_id = format!("bookmark-{index:02}");
-            db.record_scan_start(&scan_id, &context, &[target(&bookmark_id)], false)
-                .unwrap();
+            let alias_id = format!("alias-{index:02}");
+            db.record_scan_start(
+                &scan_id,
+                &context,
+                &[target(&bookmark_id), target(&alias_id)],
+                false,
+            )
+            .unwrap();
             db.record_scan_target(
                 &scan_id,
                 &bookmark_id,
@@ -425,6 +431,12 @@ mod tests {
                 &[observation("yes", "GET", false, "native_reqwest")],
             )
             .unwrap();
+            let mut reused = observation("no", "REUSE", true, "green_memory");
+            reused.finished_at = chrono::DateTime::parse_from_rfc3339("2020-01-02T03:04:05Z")
+                .unwrap()
+                .to_utc();
+            db.record_scan_target(&scan_id, &alias_id, URL, HealthVerdict::Live, &[reused])
+                .unwrap();
             db.record_scan_finish(&scan_id).unwrap();
         }
         drop(db);
@@ -433,13 +445,22 @@ mod tests {
         assert_eq!(first.records.len(), PAGE_SIZE);
         assert!(first.has_more);
         assert!(!first.legacy);
+        assert!(first
+            .records
+            .iter()
+            .all(|r| r.raw.len() == 2 && r.observations.len() == 2));
+        assert!(first.records.iter().all(|r| r
+            .observations
+            .iter()
+            .any(|o| o["finished_at"] == "2020-01-02T03:04:05Z")));
 
         let last = load_page(&path, URL, PAGE_SIZE).unwrap();
-        assert_eq!(last.records.len(), 2);
+        assert_eq!(last.records.len(), 3);
+        assert!(last.records.iter().all(|r| r.raw.len() == 2));
         assert!(!last.has_more);
         assert!(!last.legacy);
 
-        let empty = load_page(&path, URL, 14).unwrap();
+        let empty = load_page(&path, URL, 15).unwrap();
         assert!(empty.records.is_empty());
         assert!(!empty.legacy);
         assert!(!empty.has_more);
